@@ -188,6 +188,10 @@ export function isVehicleEquipmentLine(line) {
   if (line.acquisition === 'rented' || line.acquisition === 'outsourced') return false;
   if (isVehicleFamily(line.familyId)) return true;
   if ((!line.familyId || line.familyId === 'other') && looksLikeVehicleName(line.name)) return true;
+  // 0.25.2 (revisión de costos): un equipo de trabajo (grúa, autoelevador…) que viaja por sus medios
+  // con 0 h guardadas no pasa a ser vehículo: si no, su uso por hora quedaba en $ 0 sin aviso.
+  if (line.familyId && line.familyId !== 'other') return false;
+  if (WORKING_WORDS.test(typeof line.name === 'string' ? line.name : '')) return false;
   const m = line.mobilization && typeof line.mobilization === 'object' ? line.mobilization : {};
   const raw = line.hoursPerActiveDay;
   return !(raw === null || raw === undefined || raw === '') && Number(raw) === 0 && m.mode === 'self';

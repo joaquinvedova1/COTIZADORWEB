@@ -1490,7 +1490,7 @@ export function evaluateCompleteness(quoteInput = {}) {
         step: 'labor',
         severity: 'info',
         label: 'Más horas que las normales del mes',
-        message: `${who}: ${per}. ${cost} Si el sueldo ya paga esas horas, poné ${fmt(g.perPersonMonth)} en sus horas normales por mes. Si se pagan como extra, elegilo en "Horas extra del trabajo" (al final de Personal). ${many ? 'Si se turnan con otras personas, agregalas.' : 'Si se turna con otra persona, agregala.'}`,
+        message: `${who}: ${per}. ${cost} Si el sueldo ya cubre esas ${fmt(g.perPersonMonth)} h, poné ${fmt(g.perPersonMonth)} en «Horas normales por mes» de su tarjeta. Si las pagás como extra, elegilo en "Horas extra del trabajo" (final de Personal). Si se turnan, agregá otra persona.`,
         focus: 'overtimeWork.mode',
         targets: g.targets,
       });
@@ -1838,14 +1838,14 @@ function capacityNoticesFrom(rows, { days = 0, skipLabor = null } = {}) {
   // no se repite acá; un equipo con mes completo cuesta su mes aunque trabaje más horas (no avisa).
   // Cada recurso dice de dónde sale cada número: días × horas del trabajo contra las horas de su mes.
   const over = rows.filter((r) => r.used > r.month + 0.05
-    && !(r.list === 'labor' && skipLabor && skipLabor.has(r.index))
+    && !(r.list === 'labor' && !r.ownHours && skipLabor && skipLabor.has(r.index))
     && !(r.list === 'equipment' && r.fullMonth));
   if (over.length) {
     const how = (r) => (days > 0 && r.perDay > 0 ? `${h(days)} días × ${h(r.perDay)} h = ` : '');
     const sentence = (r) => {
       if (r.list === 'equipment') {
         const source = r.ownHours ? 'sus horas por mes para clientes' : `no tiene cargadas sus horas por mes, así que se toman ${h(r.month)} h`;
-        return `«${r.name}»: este trabajo lo usa ${how(r)}${h(r.used)} h por mes y su valor hora reparte lo que cuesta tenerlo en ${h(r.month)} h (${source}). Así el precio le cobra el ${formatNumber((r.used / r.month) * 100, { decimals: 0 })} % de lo que cuesta tenerlo en el mes. Si trabaja ${h(r.used)} h o más por mes, corregí sus horas por mes (en su tarjeta o en Recursos).`;
+        return `«${r.name}»: este trabajo lo usa ${how(r)}${h(r.used)} h por mes, pero lo que cuesta tenerlo en el mes se reparte en ${h(r.month)} h (${source}). Así el precio cobra de más: el ${formatNumber((r.used / r.month) * 100, { decimals: 0 })} % de su costo del mes. Si trabaja ${h(r.used)} h o más por mes, cargalas en «horas por mes que trabaja para clientes» (en su tarjeta o en Recursos).`;
       }
       const source = r.fullMonth ? 'sus horas normales del mes' : r.ownHours ? 'sus horas por mes para clientes' : 'sus horas normales del mes';
       return `«${r.name}»: este trabajo le pide ${how(r)}${h(r.used)} h por mes y su mes tiene ${h(r.month)} h (${source}). Si trabaja más horas para clientes, corregilas; si no, hace falta otra persona igual o menos días.`;

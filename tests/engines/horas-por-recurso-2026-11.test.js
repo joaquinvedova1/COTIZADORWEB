@@ -50,6 +50,16 @@ test('0.25.2: fuera de un vehículo, cada hora asignada lleva tenerlo y usarlo (
   near(v1.variablePerActiveDay, 1 * (10 * 1500 + 1000));
 });
 
+test('0.25.2: una grúa o un autoelevador que viaja por sus medios con 0 h guardadas no es vehículo', async () => {
+  const { isVehicleEquipmentLine } = await import('../../js/domain/equipment-catalog.js');
+  assert.equal(isVehicleEquipmentLine({ name: 'AUTOELEVADOR', hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), false);
+  assert.equal(isVehicleEquipmentLine({ name: 'Equipo', familyId: 'crane', hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), false);
+  assert.equal(isVehicleEquipmentLine({ name: 'Unidad 3', hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), true);
+  assert.equal(isVehicleEquipmentLine({ name: 'Camioneta 4x4' }), true);
+  const l = computeEquipmentLine(crane({ name: 'AUTOELEVADOR', assignedHoursPerDay: 3, hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), ctx);
+  near(l.variablePerActiveDay, 3 * (10 * 1500 + 1000));
+});
+
 test('nunca más que el día de trabajo (y un vehículo, nunca menos que sus horas andando)', () => {
   // Un vehículo que dice 2 h en el trabajo pero 4 h andando: tenerlo por 4 h.
   near(computeEquipmentLine(crane({ name: 'Camioneta', familyId: 'pickup', assignedHoursPerDay: 2, hoursPerActiveDay: 4 }), ctx).ownershipPerActiveDay, 4 * 5000);

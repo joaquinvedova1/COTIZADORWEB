@@ -58,13 +58,19 @@ test('más horas que las del mes del recurso: el puesto va en "Más horas que la
 
 test('equipo con más horas que las de su mes: dice de dónde sale cada número (0.25.2, COT-0027)', () => {
   const own = notice(perDay(25, { labor: [], equipment: [crane()] }), 'over_capacity');
-  assert.match(own.message, /«Hidrogrúa»: este trabajo lo usa 25 días × 8 h = 200 h por mes y su valor hora reparte lo que cuesta tenerlo en 176 h \(sus horas por mes para clientes\)\. Así el precio le cobra el 114 % de lo que cuesta tenerlo en el mes\./);
+  assert.match(own.message, /«Hidrogrúa»: este trabajo lo usa 25 días × 8 h = 200 h por mes, pero lo que cuesta tenerlo en el mes se reparte en 176 h \(sus horas por mes para clientes\)\. Así el precio cobra de más: el 114 % de su costo del mes\./);
   // Sin horas cargadas: se toman las normales de la cuadrilla y lo dice.
   const none = notice(perDay(25, { labor: [], equipment: [crane({ billableHoursPerMonth: null })] }), 'over_capacity');
   assert.match(none.message, /no tiene cargadas sus horas por mes, así que se toman 176 h/);
   assert.equal(none.focus, 'equipment.0.billableHoursPerMonth');
   // Con mes completo cuesta su mes aunque trabaje más horas: sin aviso.
   assert.equal(notice(perDay(25, { labor: [], equipment: [crane({ fullMonth: true })] }), 'over_capacity'), undefined);
+});
+
+test('puesto con horas para clientes menores que las normales: sigue en el aviso general aunque tenga el de horas normales (0.25.2)', () => {
+  const q = perDay(25, { labor: [operator({ billableHoursPerMonth: 140 })], equipment: [] });
+  assert.ok(notice(q, 'overtime_hours_over_month'));
+  assert.match(notice(q, 'over_capacity').message, /«Operador»: este trabajo le pide 25 días × 8 h = 200 h por mes y su mes tiene 140 h \(sus horas por mes para clientes\)/);
 });
 
 test('no aplica cobrando por mes, con el método anterior ni sin días estimados', () => {
