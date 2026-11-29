@@ -35,20 +35,36 @@ test('hidrogrúa 2 h por día en el trabajo: tenerla y usarla por 2 h', () => {
   near(l.variablePerActiveDay, 2 * (10 * 1500 + 1000));
 });
 
-test('horas en el trabajo y horas andando distintas: cada costo sigue las suyas', () => {
-  // 5 h en el trabajo, 1 h con el motor andando.
+test('0.25.2: fuera de un vehículo, cada hora asignada lleva tenerlo y usarlo (las horas andando guardadas no cuentan)', () => {
+  // 5 h en el trabajo y 1 h andando guardada (o 0): se cuentan las 5 h para todo.
   const l = computeEquipmentLine(crane({ assignedHoursPerDay: 5, hoursPerActiveDay: 1 }), ctx);
   near(l.ownershipPerActiveDay, 5 * 5000);
-  near(l.variablePerActiveDay, 1 * (10 * 1500 + 1000));
-  // Vehículo que sólo viaja (0 h andando en la locación): paga tenerlo por sus horas.
-  const v = computeEquipmentLine(crane({ assignedHoursPerDay: 3, hoursPerActiveDay: 0 }), ctx);
+  near(l.variablePerActiveDay, 5 * (10 * 1500 + 1000));
+  const zero = computeEquipmentLine(crane({ assignedHoursPerDay: 3, hoursPerActiveDay: 0 }), ctx);
+  near(zero.variablePerActiveDay, 3 * (10 * 1500 + 1000));
+  // Vehículo que sólo viaja (0 h andando en la locación): paga tenerlo por sus horas, sin uso por hora.
+  const v = computeEquipmentLine(crane({ name: 'Camioneta', familyId: 'pickup', assignedHoursPerDay: 3, hoursPerActiveDay: 0 }), ctx);
   near(v.ownershipPerActiveDay, 3 * 5000);
   assert.equal(v.variablePerActiveDay, 0);
+  const v1 = computeEquipmentLine(crane({ name: 'Camioneta', familyId: 'pickup', assignedHoursPerDay: 5, hoursPerActiveDay: 1 }), ctx);
+  near(v1.variablePerActiveDay, 1 * (10 * 1500 + 1000));
 });
 
-test('nunca menos que las horas andando ni más que el día de trabajo', () => {
-  // Dice 2 h en el trabajo pero 4 h andando: tenerlo por 4 h.
-  near(computeEquipmentLine(crane({ assignedHoursPerDay: 2, hoursPerActiveDay: 4 }), ctx).ownershipPerActiveDay, 4 * 5000);
+test('0.25.2: una grúa o un autoelevador que viaja por sus medios con 0 h guardadas no es vehículo', async () => {
+  const { isVehicleEquipmentLine } = await import('../../js/domain/equipment-catalog.js');
+  assert.equal(isVehicleEquipmentLine({ name: 'AUTOELEVADOR', hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), false);
+  assert.equal(isVehicleEquipmentLine({ name: 'Equipo', familyId: 'crane', hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), false);
+  assert.equal(isVehicleEquipmentLine({ name: 'Unidad 3', hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), true);
+  assert.equal(isVehicleEquipmentLine({ name: 'Camioneta 4x4' }), true);
+  const l = computeEquipmentLine(crane({ name: 'AUTOELEVADOR', assignedHoursPerDay: 3, hoursPerActiveDay: 0, mobilization: { mode: 'self' } }), ctx);
+  near(l.variablePerActiveDay, 3 * (10 * 1500 + 1000));
+});
+
+test('nunca más que el día de trabajo (y un vehículo, nunca menos que sus horas andando)', () => {
+  // Un vehículo que dice 2 h en el trabajo pero 4 h andando: tenerlo por 4 h.
+  near(computeEquipmentLine(crane({ name: 'Camioneta', familyId: 'pickup', assignedHoursPerDay: 2, hoursPerActiveDay: 4 }), ctx).ownershipPerActiveDay, 4 * 5000);
+  // Un equipo que no es vehículo: las 2 h asignadas.
+  near(computeEquipmentLine(crane({ assignedHoursPerDay: 2, hoursPerActiveDay: 4 }), ctx).ownershipPerActiveDay, 2 * 5000);
   // Dice 12 h con un día de trabajo de 8 h: 8 h.
   const over = computeEquipmentLine(crane({ assignedHoursPerDay: 12 }), ctx);
   assert.equal(over.time.hoursPerDay, 8);
@@ -216,10 +232,10 @@ test('horas por encima del día de trabajo: aviso en la línea (no se recorta en
   assert.ok(!computeQuote(valveQuote()).issues.some((i) => /no se están contando/.test(i.message)));
 });
 
-test('equipo con horas andando heredadas por encima de las asignadas: el motor cuenta las andando y avisa', () => {
+test('equipo con horas andando heredadas por encima de las asignadas: 0.25.2, cuentan las asignadas y no hay nada que avisar', () => {
   const q = valveQuote({ equipment: [crane({ assignedHoursPerUnit: 0.5, hoursPerActiveDay: 8 })] });
   const r = computeQuote(q);
-  assert.equal(r.model.equipment[0].time.hoursPerDay, 8);
-  assert.ok(r.issues.some((i) => i.path === 'equipment.0.hoursPerActiveDay' && /con el motor andando/.test(i.message)));
-  assert.ok(!computeQuote(valveQuote()).issues.some((i) => /con el motor andando/.test(i.message)));
+  near(r.model.equipment[0].time.hoursPerDay, r.model.equipment[0].hoursPerActiveDay);
+  assert.ok(r.model.equipment[0].time.hoursPerDay < 8);
+  assert.ok(!r.issues.some((i) => /con el motor andando/.test(i.message)));
 });

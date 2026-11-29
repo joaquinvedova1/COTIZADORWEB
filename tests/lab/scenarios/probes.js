@@ -319,7 +319,7 @@ export const PROBES = [
     }),
     respond: (q, r) => {
       const n = (r.completeness.notices || []).find((x) => x.id === 'overtime_hours_over_month');
-      return n && /220 h/.test(n.message) && /176 horas normales/.test(n.message) ? { how: 'warn', evidence: n.message } : { how: 'silent', evidence: 'sin el aviso de horas sobre las normales del mes' };
+      return n && /220 h/.test(n.message) && /horas normales del mes son 176 h/.test(n.message) ? { how: 'warn', evidence: n.message } : { how: 'silent', evidence: 'sin el aviso de horas sobre las normales del mes' };
     },
   },
 ];

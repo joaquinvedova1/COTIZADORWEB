@@ -10,6 +10,7 @@
  *   PRECIO COMERCIAL tarifa de lista finalmente ofrecida
  */
 
+import { isVehicleEquipmentLine } from '../domain/equipment-catalog.js';
 import { computeContractedStaff } from './contracted-staff-engine.js';
 import { DEFAULT_MATRIX_DAYS, DEFAULT_MARGIN_LADDER } from '../config.js';
 import { nonNegative, safeDivide, isFiniteNumber } from '../core/money.js';
@@ -403,7 +404,8 @@ export function computeQuote(quoteInput = {}, { settings = {}, listRateOverride 
     // Horas con el motor andando por encima de las asignadas: mandan las andando (regla de §36). Se avisa,
     // porque un equipo agregado antes de la 0.19.0 las trae cargadas con el día entero.
     (Array.isArray(quote.equipment) ? quote.equipment : []).forEach((e, i) => {
-      if (!e || e.acquisition === 'rented' || e.acquisition === 'outsourced') return;
+      // 0.25.2: fuera de un vehículo las horas andando ya no se usan (cada hora asignada lleva el valor hora completo).
+      if (!e || e.acquisition === 'rented' || e.acquisition === 'outsourced' || !isVehicleEquipmentLine(e)) return;
       const assigned = assignedEquipmentHours(e, dayHours);
       const running = Math.min(nonNegative(e.hoursPerActiveDay), dayHours > 0 ? dayHours : 24);
       if (!(assigned > 0) || !(running > assigned + 1e-6)) return;
@@ -422,7 +424,7 @@ export function computeQuote(quoteInput = {}, { settings = {}, listRateOverride 
       if (!(routeKm > 0) || !e.mobilization || e.mobilization.mode !== 'self' || !line || !(line.variablePerActiveDay > 0.005)) return;
       issues.push({
         path: `equipment.${i}.hoursPerActiveDay`,
-        message: `"${e.name || 'Equipo'}": suma ${formatNumber(line.hoursPerActiveDay, { decimals: 2 })} h por día de uso (combustible y mantenimiento por hora) y además el traslado por km. Si esas horas incluyen el viaje, o el vehículo sólo lleva gente y queda estacionado, bajá las "Horas con el motor andando" (0 = sólo viaja).`,
+        message: `"${e.name || 'Equipo'}": suma ${formatNumber(line.hoursPerActiveDay, { decimals: 2 })} h por día de uso (combustible y mantenimiento por hora) y además el traslado por km. Si esas horas incluyen el viaje, o el vehículo sólo lleva gente y queda estacionado, ${isVehicleEquipmentLine(e) ? 'bajá las "Horas con el motor andando" (0 = sólo viaja).' : 'bajá sus horas en el trabajo para que no incluyan el viaje.'}`,
         severity: 'warning',
       });
     });
@@ -605,7 +607,9 @@ export function computeQuote(quoteInput = {}, { settings = {}, listRateOverride 
   const absorbed = fixedCostsAbsorbedNotice(quote, model, D);
   if (absorbed) completeness.notices.push(absorbed);
   // Horas del mes de los recursos propios que esta cotización no paga (0.23.0): sólo avisa.
-  completeness.notices.unshift(...capacityNotices(quote, model, D));
+  // 0.25.2: un puesto que ya tiene "Más horas que las normales del mes" no se repite en el de capacidad.
+  const overtimeLabor = new Set(completeness.notices.filter((n) => n && n.id === 'overtime_hours_over_month').flatMap((n) => (n.targets || []).map((t) => t.index)));
+  completeness.notices.unshift(...capacityNotices(quote, model, D, { skipLabor: overtimeLabor }));
   // Cobro por mes: horas del recurso que quedaron distintas de las del servicio (0.25.1, ECO-01): sólo avisa.
   const drift = monthHoursDriftNotice(quote, model);
   if (drift) completeness.notices.unshift(drift);

@@ -12,6 +12,20 @@ Reglas para este archivo:
 
 ## [Unreleased]
 
+## [0.25.2] - 2026-11-29
+
+**Avisos de horas que se entienden y carga de equipos más simple** (pedido de Joaco sobre COT-0027 "andamios"). Reglas: docs/CALCULATION_RULES.md §36.6.
+
+### Cambiado
+
+- Equipos por tiempo usado: sin la pregunta "Horas con el motor andando" (salvo en vehículos). Cada hora asignada lleva el valor hora completo. **Cambia el costo** de equipos que tenían horas andando cargadas distintas de las asignadas (por ejemplo, 0 h dejaba afuera el mantenimiento por hora).
+- "Cambiar sus datos sólo en esta cotización" ya no muestra "Valor hora": las horas por mes que trabaja para clientes son un dato de Recursos (en equipos y en personal). Aparecen en la tarjeta sólo si el trabajo le pide más horas que las de su mes, y un 0 guardado se ve vacío.
+
+### Corregido
+
+- "Más horas que las normales del mes": un solo aviso para todos los puestos con las mismas horas, que dice de dónde sale cada número (25 días × 8 h = 200 h; 176 h = 22 días de 8 h) y si las horas de más están o no en el costo (con "Sólo tiene este trabajo" no lo están).
+- "Más horas que las del mes del recurso" ya no repite a los puestos del aviso anterior, no avisa por un equipo con mes completo y dice de dónde salen las horas del mes del equipo (cargadas o tomadas por defecto) y qué % de su costo del mes cobra el precio.
+
 ## [0.25.1] - 2026-11-25
 
 **Auditoría de la 0.23.0: el mes completo de un recurso se guarda como decisión, no como horas.** Informe en project files `auditoria-0-23-0/INFORME.md` (ingeniería económica, auditor independiente con oráculo propio, prestador y QA en navegador). Sin cambio de esquema. Ninguna cotización guardada cambia sus números: la fórmula nueva sólo se usa donde alguien marca la casilla. Reglas: docs/CALCULATION_RULES.md §36.5.

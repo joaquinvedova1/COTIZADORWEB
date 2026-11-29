@@ -45,7 +45,7 @@ import { closedJobsPerMonth, quoteUnitPlace, unitAmountText, costPlaceLabel, tim
 import { usesTimeBasis, unitHoursConversion, showsPerUnit, unitHoursFactor, serviceMonthHours } from '../../../domain/cost-basis.js';
 import { billingUnitOf } from '../../../domain/billing-units.js';
 import { workDaysText } from '../../unit-text.js';
-import { isVehicleFamily, looksLikeVehicleName } from '../../../domain/equipment-catalog.js';
+import { looksLikeVehicleName, isVehicleEquipmentLine } from '../../../domain/equipment-catalog.js';
 
 const isExternalLine = (line) => acquisitionOf(line) !== 'owned';
 
@@ -57,11 +57,7 @@ const blankHours = (v) => v === null || v === undefined || v === '';
  * en la locación, plegado): los números salen de los mismos datos.
  */
 export function isVehicleLine(line) {
-  if (!line || isExternalLine(line)) return false;
-  if (isVehicleFamily(line.familyId)) return true;
-  if ((!line.familyId || line.familyId === 'other') && looksLikeVehicleName(line.name)) return true;
-  const m = line.mobilization || {};
-  return !blankHours(line.hoursPerActiveDay) && Number(line.hoursPerActiveDay) === 0 && m.mode === 'self';
+  return isVehicleEquipmentLine(line);
 }
 
 /**
@@ -482,6 +478,11 @@ export function render(container, ctx) {
     const f = perUnitShown && r && r.activity ? nonNegative(r.activity.unitsPerActiveDay) : 0;
     return f > 0 ? { f, one: billingUnitOf(quote).singular || 'unidad' } : null;
   };
+  /** ¿El aviso "Más horas que las del mes del recurso" apunta a este equipo? (0.25.2) */
+  const overMonthHours = (i) => {
+    const notices = ctx.result && ctx.result.completeness && Array.isArray(ctx.result.completeness.notices) ? ctx.result.completeness.notices : [];
+    return notices.some((n) => n && n.id === 'over_capacity' && Array.isArray(n.targets) && n.targets.some((t) => t.list === 'equipment' && t.index === i));
+  };
   const assignedKey = (line) => (asksUnitHours(hoursBasis, line, 'assignedHoursPerDay') ? 'assignedHoursPerUnit' : 'assignedHoursPerDay');
   /** Ejemplo del campo de horas facturables: las que usa hoy el motor si está vacío. */
   const billablePlaceholder = (i) => {
@@ -880,6 +881,7 @@ export function render(container, ctx) {
     const monthField = () => (!monthUnit || hasManualSharePct(line) ? null : monthHoursField(kit, ctx, { path: p, kind: 'equipment', baseHours: monthBaseHours(line), serviceHours: serviceHoursMonth, serviceText: serviceHoursText }));
     // I7 (2026-11-18): por tiempo usado, con cuántas horas por mes se reparte lo de tenerlo (a la vista, junto a las horas de uso).
     const billableField = () => kit.num(`${p}.billableHoursPerMonth`, {
+      blankZero: true,
       // 0.20.1 (Joaco): no es otro costo; es con cuántas horas se reparte el costo del mes que ya sale de los datos del equipo.
       // 0.25.0 (P-08): el mismo texto que en Recursos y en Personal.
       label: BILLABLE_HOURS_LABEL,
@@ -960,7 +962,8 @@ export function render(container, ctx) {
         line.quantity !== null && line.quantity !== undefined && line.quantity !== '' && Math.abs(Number(line.quantity) - 1) < 1e-9 ? null : kit.num(`${p}.quantity`, { label: 'Cantidad', rule: 'quantity', unit: 'u.', requiredMark: true, hint: 'Cargada antes. Para sumar otro equipo igual, agregalo otra vez.' }),
         operatorField(i),
         // 0.25.0 (PR 6): un equipo en blanco pide a la vista con cuántas horas por mes se reparte su costo.
-        timeBasis && !fromResource ? billableField() : null,
+        // 0.25.2: uno de Recursos, sólo si el trabajo le pide más horas que las de su mes (aviso).
+        timeBasis && (!fromResource || overMonthHours(i)) ? billableField() : null,
         fromResource ? null : acquisitionField(i),
         ...(fromResource ? [] : valueFields()),
         ...(fromResource || (vehicle && !timeBasis) ? [] : fuelFields()),
@@ -1057,7 +1060,9 @@ export function render(container, ctx) {
         },
         // 0.19.0: una sola pregunta a la vista; de qué horas sale el valor hora y el motor andando, acá.
         // 0.25.0 (PR 6): las horas por mes de un equipo de Recursos van acá; en uno en blanco, a la vista.
-        timeBasis && (fromResource || !vehicle) ? kit.group('Valor hora', formGrid(3, fromResource ? billableField() : null, vehicle ? null : hoursField())) : null,
+        // 0.25.2 (Joaco, 2026-11-29): sin "Valor hora" acá. Las horas por mes son un dato de Recursos
+        // (a la vista sólo si el trabajo le pide más horas que las de su mes) y, fuera de un vehículo,
+        // no hay "horas con el motor andando": cada hora asignada lleva el valor hora completo.
         fromResource
           ? h('p', { class: 'qe-note' }, 'Estos datos se cargan una sola vez en ', h('a', { href: '#/recursos' }, 'Recursos'), '. Si los cambiás acá, cambian sólo en esta cotización.')
           : null,

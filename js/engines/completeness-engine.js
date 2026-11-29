@@ -1457,27 +1457,40 @@ export function evaluateCompleteness(quoteInput = {}) {
       if (!(perDay > 0) || !(ppp > 0) || total <= ppp * normal * mf + 1e-9) return;
       const perPersonMonth = total / (ppp * mf);
       const name = (typeof l.role === 'string' && l.role.trim()) || 'Personal';
-      const key = `${name}|${perDay}|${normal}|${ppp}`;
+      // 0.25.2 (Joaco, COT-0027): un solo aviso para todos los puestos con las mismas horas (antes uno
+      // por puesto más el general "Más horas que las del mes del recurso", que decía lo mismo).
+      const fullMonth = l.fullMonth === true;
+      const key = `${perDay}|${normal}|${ppp}|${fullMonth}`;
       const g = groups.get(key);
       if (g) {
         g.targets.push({ list: 'labor', index, name });
+        if (!g.names.includes(name)) g.names.push(name);
         g.people += nonNegative(l.positions) * ppp;
       } else {
-        groups.set(key, { name, perDay, normal, ppp, total, perPersonMonth, people: nonNegative(l.positions) * ppp, targets: [{ list: 'labor', index, name }] });
+        groups.set(key, { names: [name], perDay, normal, ppp, total, perPersonMonth, fullMonth, people: nonNegative(l.positions) * ppp, targets: [{ list: 'labor', index, name }] });
       }
     });
     groups.forEach((g) => {
-      const who = g.targets.length > 1 ? `«${g.name}» (${fmt(g.people)} personas)` : `«${g.name}»`;
+      const listNames = g.names.map((n) => `«${n}»`);
+      const many = g.targets.length > 1;
+      const who = listNames.length > 1 ? `${listNames.slice(0, -1).join(', ')} y ${listNames[listNames.length - 1]}` : many ? `${listNames[0]} (${fmt(g.people)} personas)` : listNames[0];
       const simple = Math.abs(g.ppp - 1) < 1e-9 && Math.abs(mf - 1) < 1e-9;
+      // De dónde sale cada número: días × horas del trabajo contra las horas normales del puesto (y en cuántos días de esa jornada caben).
+      const normalDays = g.normal / g.perDay;
+      const normalText = Math.abs(normalDays - Math.round(normalDays)) < 1e-9 ? `${fmt(g.normal)} h (${fmt(normalDays)} días de ${fmt(g.perDay)} h)` : `${fmt(g.normal)} h`;
+      const extra = g.perPersonMonth - g.normal;
       const per = simple
-        ? `${fmt(D)} días × ${fmt(g.perDay)} h por día son ${fmt(g.total)} h, más que sus ${fmt(g.normal)} horas normales del mes`
-        : `${fmt(D)} días × ${fmt(g.perDay)} h por día son ${fmt(g.perPersonMonth)} h por persona y por mes${Math.abs(g.ppp - 1) < 1e-9 ? '' : ` (${fmt(g.ppp)} personas por puesto)`}${mf > 1 + 1e-9 ? ` (el trabajo dura ${fmt(mf)} meses)` : ''}, más que sus ${fmt(g.normal)} horas normales del mes`;
+        ? `este trabajo ${many ? 'los' : 'lo'} ocupa ${fmt(D)} días × ${fmt(g.perDay)} h = ${fmt(g.total)} h por mes, y sus horas normales del mes son ${normalText}`
+        : `este trabajo ${many ? 'los' : 'lo'} ocupa ${fmt(D)} días × ${fmt(g.perDay)} h por día = ${fmt(g.perPersonMonth)} h por persona y por mes${Math.abs(g.ppp - 1) < 1e-9 ? '' : ` (${fmt(g.ppp)} personas por puesto)`}${mf > 1 + 1e-9 ? ` (el trabajo dura ${fmt(mf)} meses)` : ''}, y sus horas normales del mes son ${normalText}`;
+      const cost = g.fullMonth
+        ? `${many ? 'Sus sueldos del mes pagan' : 'Su sueldo del mes paga'} esas ${fmt(g.normal)} h: las ${fmt(extra)} h de más no están en el costo.`
+        : `Las ${fmt(extra)} h de más se cobran a valor de hora normal, sin recargo de hora extra.`;
       notices.push({
         id: 'overtime_hours_over_month',
         step: 'labor',
         severity: 'info',
         label: 'Más horas que las normales del mes',
-        message: `${who}: ${per}, y el trabajo no lleva horas extra. Si las horas de más se pagan como extra, elegilo en "Horas extra del trabajo" (al final de Personal); si no, revisá los días o las horas por día.`,
+        message: `${who}: ${per}. ${cost} Si el sueldo ya cubre esas ${fmt(g.perPersonMonth)} h, poné ${fmt(g.perPersonMonth)} en «Horas normales por mes» de su tarjeta. Si las pagás como extra, elegilo en "Horas extra del trabajo" (final de Personal). Si se turnan, agregá otra persona.`,
         focus: 'overtimeWork.mode',
         targets: g.targets,
       });
@@ -1756,9 +1769,9 @@ export const IDLE_NOTICE_BELOW_PCT = 50;
  * las de su mes (hace falta otro).
  * @returns {object[]}
  */
-export function capacityNotices(quote = {}, model = null, activeDays = 0) {
+export function capacityNotices(quote = {}, model = null, activeDays = 0, { skipLabor = null } = {}) {
   const rows = capacityRows(quote, model, activeDays);
-  return rows.length ? capacityNoticesFrom(rows) : [];
+  return rows.length ? capacityNoticesFrom(rows, { days: nonNegative(activeDays), skipLabor }) : [];
 }
 
 /**
@@ -1776,7 +1789,7 @@ export function capacityRows(quote = {}, model = null, activeDays = 0) {
     if (!m || !(count > 0)) return;
     if (m.fullMonth && m.fullMonthHours) {
       const f = m.fullMonthHours;
-      if (f.hoursPerDay > 0 && f.monthHours > 0) rows.push({ list, index, name, used: f.hoursPerDay * D, month: f.monthHours * capacityFactor, pct: ((f.hoursPerDay * D) / (f.monthHours * capacityFactor)) * 100, fullMonth: true, paidAmount: monthlyFull, fullAmount: monthlyFull, idleAmount: 0 });
+      if (f.hoursPerDay > 0 && f.monthHours > 0) rows.push({ list, index, name, used: f.hoursPerDay * D, perDay: f.hoursPerDay, month: f.monthHours * capacityFactor, ownHours: null, pct: ((f.hoursPerDay * D) / (f.monthHours * capacityFactor)) * 100, fullMonth: true, paidAmount: monthlyFull, fullAmount: monthlyFull, idleAmount: 0 });
       return;
     }
     const time = m.timeBasis ? m.time : null;
@@ -1787,7 +1800,7 @@ export function capacityRows(quote = {}, model = null, activeDays = 0) {
     const paidAmount = used * time.hourlyCost * count;
     // Lo que cuesta su mes entero: todas las personas del puesto (con relevos) o todas las unidades.
     const fullAmount = Math.max(monthlyFull, time.billableHoursPerMonth * time.hourlyCost * count);
-    rows.push({ list, index, name, used, month, pct: (used / month) * 100, fullMonth: false, paidAmount, fullAmount, idleAmount: Math.max(0, fullAmount - paidAmount) });
+    rows.push({ list, index, name, used, perDay: time.hoursPerDay, month, ownHours: time.ownBillableHours === true, pct: (used / month) * 100, fullMonth: false, paidAmount, fullAmount, idleAmount: Math.max(0, fullAmount - paidAmount) });
   };
   const laborModel = model.labor && Array.isArray(model.labor.lines) ? model.labor.lines : [];
   objectList(quote.labor).forEach((l, i) => {
@@ -1802,7 +1815,7 @@ export function capacityRows(quote = {}, model = null, activeDays = 0) {
   return rows;
 }
 
-function capacityNoticesFrom(rows) {
+function capacityNoticesFrom(rows, { days = 0, skipLabor = null } = {}) {
   const h = (v) => formatNumber(v, { decimals: Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1 });
   const names = (list) => list.map((r) => `"${r.name}" (${h(r.used)} de ${h(r.month)} h)`).join(', ');
   const out = [];
@@ -1821,17 +1834,29 @@ function capacityNoticesFrom(rows) {
       rows: idle,
     });
   }
-  const over = rows.filter((r) => r.used > r.month + 0.05);
+  // 0.25.2 (Joaco, COT-0027): un puesto que ya tiene el aviso "Más horas que las normales del mes"
+  // no se repite acá; un equipo con mes completo cuesta su mes aunque trabaje más horas (no avisa).
+  // Cada recurso dice de dónde sale cada número: días × horas del trabajo contra las horas de su mes.
+  const over = rows.filter((r) => r.used > r.month + 0.05
+    && !(r.list === 'labor' && !r.ownHours && skipLabor && skipLabor.has(r.index))
+    && !(r.list === 'equipment' && r.fullMonth));
   if (over.length) {
-    // Horas del mes escritas a mano (o por el botón de la 0.23.0) por debajo de lo que pide el trabajo:
-    // no es que falte otro recurso; el valor hora quedó calculado con menos horas de las que se cobran.
+    const how = (r) => (days > 0 && r.perDay > 0 ? `${h(days)} días × ${h(r.perDay)} h = ` : '');
+    const sentence = (r) => {
+      if (r.list === 'equipment') {
+        const source = r.ownHours ? 'sus horas por mes para clientes' : `no tiene cargadas sus horas por mes, así que se toman ${h(r.month)} h`;
+        return `«${r.name}»: este trabajo lo usa ${how(r)}${h(r.used)} h por mes, pero lo que cuesta tenerlo en el mes se reparte en ${h(r.month)} h (${source}). Así el precio cobra de más: el ${formatNumber((r.used / r.month) * 100, { decimals: 0 })} % de su costo del mes. Si trabaja ${h(r.used)} h o más por mes, cargalas en «horas por mes que trabaja para clientes» (en su tarjeta o en Recursos).`;
+      }
+      const source = r.fullMonth ? 'sus horas normales del mes' : r.ownHours ? 'sus horas por mes para clientes' : 'sus horas normales del mes';
+      return `«${r.name}»: este trabajo le pide ${how(r)}${h(r.used)} h por mes y su mes tiene ${h(r.month)} h (${source}). Si trabaja más horas para clientes, corregilas; si no, hace falta otra persona igual o menos días.`;
+    };
     out.push({
       id: 'over_capacity',
       step: over[0].list,
       severity: 'warning',
       label: 'Más horas que las del mes del recurso',
-      message: `Con el trabajo estimado, esta cotización le pide más horas que las que trabaja por mes a ${names(over)}. Si las horas por mes están bien, hace falta otro igual o menos días. Si quedaron bajas (por ejemplo, iguales a las de un trabajo más corto), corregilas: así el recurso se cobra más de una vez.`,
-      focus: `${over[0].list}.${over[0].index}.${over[0].fullMonth ? (over[0].list === 'labor' ? 'normalHoursPerMonth' : 'billableHoursPerMonth') : 'billableHoursPerMonth'}`,
+      message: over.map(sentence).join(' '),
+      focus: `${over[0].list}.${over[0].index}.${over[0].fullMonth && over[0].list === 'labor' ? 'normalHoursPerMonth' : 'billableHoursPerMonth'}`,
       targets: over.map((r) => ({ list: r.list, index: r.index, name: r.name })),
       rows: over,
     });

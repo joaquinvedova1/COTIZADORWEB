@@ -93,7 +93,8 @@ test('la decisión es por recurso: el técnico con mes completo y la grúa por h
 test('un recurso pasado de horas ya no tapa el aviso de horas sin cobrar de otro', () => {
   const q = quote(26, { labor: [tech()], equipment: [crane({ assignedHoursPerDay: 1 })] });
   const got = ids(q);
-  assert.ok(got.includes('over_capacity'));
+  // 0.25.2: el técnico pasado de horas va en "Más horas que las normales del mes" (sin repetirse en over_capacity).
+  assert.ok(got.includes('overtime_hours_over_month'));
   assert.ok(got.includes('idle_capacity'));
 });
 
@@ -115,7 +116,8 @@ test('bordes de utilización: 0 %, < 50 %, 50 %, 99 %, 100 % y más', () => {
   assert.ok(!at(80).includes('idle_capacity'));
   assert.deepEqual(at(158.4).filter((x) => /capacity/.test(x)), []);
   assert.deepEqual(at(160).filter((x) => /capacity/.test(x)), []);
-  assert.ok(at(240).includes('over_capacity'));
+  assert.ok(at(240).includes('overtime_hours_over_month'));
+  assert.ok(!at(240).includes('over_capacity'));
 });
 
 test('alquilado o tercerizado: nunca avisa ni admite mes completo', () => {

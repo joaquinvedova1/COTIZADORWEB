@@ -2233,6 +2233,18 @@ Es el mismo cálculo que el método de siempre con el recurso dedicado al 100 % 
 - "Usado en": una línea con mes completo suma 100 % × personas o unidades. Las horas de las demás salen del motor (`quoteCapacityRows`), las mismas que cobra la cotización. Más de una cotización con el mes completo del mismo recurso se avisa.
 - Las líneas que quedaron con horas escritas por el botón de la 0.23.0 no se tocan (no se pueden distinguir de un dato cargado a mano): si las horas del mes quedan por debajo de las del trabajo, `over_capacity` lo dice.
 
+### 36.6 Sin "horas con el motor andando" fuera de un vehículo (0.25.2, 2026-11-29)
+
+Por tiempo usado, un equipo propio que **no es vehículo** ya no tiene horas de uso aparte: cada hora asignada lleva su valor hora completo (tenerlo + usarlo: combustible, mantenimiento y neumáticos por hora). El dato `hoursPerActiveDay` guardado en esas líneas se ignora (el motor usa las horas asignadas, o el día de trabajo si no tiene). Un **vehículo** (`isVehicleEquipmentLine`: familia de vehículo, nombre de vehículo sin familia, o 0 h en la locación y viaja por sus medios) lo conserva: 0 = sólo viaja y su consumo y desgaste van por km en «¿Cómo llega?».
+
+```
+equipo (no vehículo) por día = horas asignadas × (tenerlo ÷ horas del mes + uso por hora)
+```
+
+**Qué cambia:** sólo las líneas por tiempo usado de equipos que no son vehículo y tenían cargadas horas andando distintas de las asignadas. Caso COT-0027: un autoelevador con 0 h andando no cobraba su mantenimiento de $ 30.000/h; ahora suma 8 h × $ 30.000 por día. Cobrando por mes o con el método anterior nada cambia. Pedido de Joaco: la pregunta "Horas con el motor andando" confundía y es la regla de una sola pregunta por recurso (§36.1).
+
+Avisos (sin cambio de fórmula): un puesto que ya tiene `overtime_hours_over_month` no se repite en `over_capacity`; los puestos con las mismas horas van en un solo aviso; un equipo con mes completo no entra en `over_capacity` (cuesta su mes aunque trabaje más horas). Cada aviso dice de dónde sale cada número (días × horas del trabajo; horas normales = días de esa jornada; horas del mes del equipo cargadas o tomadas por defecto).
+
 ## 37. Una sola lista "Insumos y materiales" (0.22.0, PLAN-2026-027)
 
 **Sin cambio de fórmula.** Lo que cambia es dónde y cómo se carga; ningún total de una cotización guardada cambia (verificado con `computeQuote` antes y después en la demo, `tests/fixtures`, las plantillas y los escenarios del Test Lab: total, EECC con sus hijos, pesos de Actualizar tarifa y estado de completitud).
