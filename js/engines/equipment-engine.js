@@ -35,6 +35,7 @@ import { nonNegative, pct, safeDivide } from '../core/money.js';
 import { RULES } from '../core/validation.js';
 import { fixedCostShareOf } from '../domain/assignment.js';
 import { billableHoursOf } from '../domain/cost-basis.js';
+import { isVehicleEquipmentLine } from '../domain/equipment-catalog.js';
 
 const MAINTENANCE_MODE_IDS = Object.freeze(['per_hour', 'service', 'budget']);
 const TIRE_MODE_IDS = Object.freeze(['per_hour', 'set_hours', 'set_km']);
@@ -236,7 +237,12 @@ export function computeEquipmentLine(line = {}, { fuelPricePerLiter = 0, fuelPai
   // día de trabajo. Sin dato: el día de trabajo entero, como siempre. Las horas de uso (motor) sin
   // dato pasan a ser esas mismas horas.
   const assignedHours = timeBasis ? assignedEquipmentHours(line, defaultHoursPerActiveDay) : 0;
-  const hoursPerActiveDay = equipmentHoursPerDay(line.hoursPerActiveDay, assignedHours > 0 ? assignedHours : defaultHoursPerActiveDay);
+  // 0.25.2 (Joaco, 2026-11-29): por tiempo usado un equipo que no es vehículo ya no tiene "horas con
+  // el motor andando": cada hora asignada lleva su valor hora completo (tenerlo + usarlo). Un 0 que
+  // quedó guardado dejaba el mantenimiento y el combustible por hora afuera sin que se viera.
+  // Un vehículo lo conserva (0 = sólo viaja; su consumo y desgaste van por km en «¿Cómo llega?»).
+  const runningInput = timeBasis && !isVehicleEquipmentLine(line) ? null : line.hoursPerActiveDay;
+  const hoursPerActiveDay = equipmentHoursPerDay(runningInput, assignedHours > 0 ? assignedHours : defaultHoursPerActiveDay);
   const ownership = computeOwnership(line);
   const operation = computeOperation(line, { fuelPricePerLiter, fuelPaidByUs });
   // Equipo compartido (PLAN-2026-012): esta cotización carga el % EXPLÍCITO de

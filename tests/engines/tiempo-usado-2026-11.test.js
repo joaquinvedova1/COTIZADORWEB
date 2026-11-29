@@ -183,7 +183,7 @@ describe('Equipos propios por tiempo usado', () => {
   // Posesión: (120.000.000 − 0) ÷ (10 × 12) = 1.000.000 por mes + seguro 240.000 ÷ 12 = 20.000.
   const generador = (o = {}) => owned({ replacementValue: 120000000, usefulLifeYears: 10, insuranceAnnual: 240000, maintenancePerHour: 1000, hoursPerActiveDay: 2, ...o });
 
-  test('tenerlo cuesta las horas del día de trabajo, aunque el motor ande menos', () => {
+  test('tenerlo y usarlo cuestan las horas del día de trabajo (0.25.2: sin horas andando aparte fuera de un vehículo)', () => {
     const m = buildCostModel(timed(instalacion({ equipment: [generador()] })));
     const e = m.equipment[0];
     assert.equal(e.timeBasis, true);
@@ -192,9 +192,9 @@ describe('Equipos propios por tiempo usado', () => {
     assert.equal(e.time.billableHoursPerMonth, 176);
     near(e.ownershipPerActiveDay, (1020000 / 176) * 8);
     near(e.ownershipCashPerActiveDay, (20000 / 176) * 8);
-    // La operación sigue a las horas de uso (2 h).
-    assert.equal(e.nonFuelPerActiveDay, 2000);
-    near(m.variablePerActiveDay, (2000000 / 176) * 8 + (1020000 / 176) * 8 + 2000);
+    // 0.25.2: las 2 h andando guardadas ya no cuentan: la operación sigue a las 8 h asignadas.
+    assert.equal(e.nonFuelPerActiveDay, 8000);
+    near(m.variablePerActiveDay, (2000000 / 176) * 8 + (1020000 / 176) * 8 + 8000);
     assert.equal(m.fixedMonthly, 0);
   });
 

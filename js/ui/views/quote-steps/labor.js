@@ -169,6 +169,11 @@ export function render(container, ctx) {
   // Por tiempo usado (cotizaciones nuevas que no se cobran por mes, 2026-11-18): cada puesto cuesta
   // sus horas en el trabajo × el valor de su hora. No hay "% de su mes" ni pregunta de dedicación.
   const timeBasis = usesTimeBasis(quote);
+  /** ¿El aviso "Más horas que las del mes del recurso" apunta a este puesto? (0.25.2) */
+  const overMonthHours = (i) => {
+    const notices = ctx.result && ctx.result.completeness && Array.isArray(ctx.result.completeness.notices) ? ctx.result.completeness.notices : [];
+    return notices.some((n) => n && n.id === 'over_capacity' && Array.isArray(n.targets) && n.targets.some((t) => t.list === 'labor' && t.index === i));
+  };
   const agreementOptions = agreements.map((a) => ({ value: a.id, label: a.illustrative ? `${a.name} (ilustrativo)` : a.name }));
   const agreementOf = (line) => agreements.find((a) => a.id === line.agreementId) || null;
 
@@ -756,7 +761,9 @@ export function render(container, ctx) {
             3,
             kit.num(`${p}.normalHoursPerMonth`, { label: 'Horas normales por mes', rule: 'hours', unit: 'h/mes', illustrative: illustrativeParam(line, 'normalHoursPerMonth') }),
             // Por tiempo usado (2026-11-18): las horas que de verdad vende; con ellas sale la hora para cotizar.
-            timeBasis ? kit.num(`${p}.billableHoursPerMonth`, { label: BILLABLE_HOURS_LABEL, rule: 'hours', unit: 'h/mes', placeholder: 'Igual a las normales', hint: BILLABLE_HOURS_HINT }) : null,
+            // 0.25.2 (Joaco, 2026-11-29): en un puesto de Recursos es un dato de Recursos; acá sólo si el
+            // trabajo le pide más horas que las de su mes (aviso "Más horas que las del mes del recurso").
+            timeBasis && (!fromResource || overMonthHours(i)) ? kit.num(`${p}.billableHoursPerMonth`, { blankZero: true, label: BILLABLE_HOURS_LABEL, rule: 'hours', unit: 'h/mes', placeholder: 'Igual a las normales', hint: BILLABLE_HOURS_HINT }) : null,
             kit.num(`${p}.overtimeRate50`, { label: 'Hora al 50 %', rule: 'money', unit: '$/h', placeholder: 'Se calcula sola', hint: 'Vacío = hora de sueldo × 1,5, con cargas.' }),
             kit.num(`${p}.overtimeRate100`, { label: 'Hora al 100 %', rule: 'money', unit: '$/h', placeholder: 'Se calcula sola', hint: 'Vacío = hora de sueldo × 2, con cargas.' }),
           ),

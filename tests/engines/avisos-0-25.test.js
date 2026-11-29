@@ -65,7 +65,8 @@ describe('P-22: por tiempo usado, más horas que las normales del mes sin horas 
     assert.ok(n);
     assert.equal(n.step, 'labor');
     assert.equal(n.focus, 'overtimeWork.mode');
-    assert.match(n.message, /«Soldador»: 22 días × 10 h por día son 220 h, más que sus 176 horas normales del mes/);
+    assert.match(n.message, /«Soldador»: este trabajo lo ocupa 22 días × 10 h = 220 h por mes, y sus horas normales del mes son 176 h\. Las 44 h de más se cobran a valor de hora normal/);
+    assert.ok(!noticeIds(computeQuote(probe('PRB-26'))).includes('over_capacity'), '0.25.2: el mismo puesto no se repite en el aviso general');
     assert.doesNotMatch(n.message, /jornada/i);
   });
   test('con horas extra elegidas, con menos horas o fuera del tiempo usado: sin aviso', () => {
@@ -90,7 +91,7 @@ describe('P-22: por tiempo usado, más horas que las normales del mes sin horas 
     const three = probe('PRB-26'); three.activity.hoursPerActiveDay = 24; three.labor[0].peoplePerPosition = 2;
     const n = computeQuote(three).completeness.notices.find((x) => x.id === 'overtime_hours_over_month');
     assert.ok(n, '22 × 24 = 528 h entre 2 = 264 h por persona: avisa');
-    assert.match(n.message, /264 h por persona y por mes \(2 personas por puesto\)/);
+    assert.match(n.message, /= 264 h por persona y por mes \(2 personas por puesto\)/);
   });
   test('trabajo de 44 días: las horas normales cubren los meses del trabajo', () => {
     const job = (available) => {
@@ -104,7 +105,7 @@ describe('P-22: por tiempo usado, más horas que las normales del mes sin horas 
     // Con 30 días disponibles el trabajo dura 1,47 meses: 240 h por mes, más que 176.
     const n = computeQuote(job(30)).completeness.notices.find((x) => x.id === 'overtime_hours_over_month');
     assert.ok(n);
-    assert.match(n.message, /44 días × 8 h por día son 240 h por persona y por mes \(el trabajo dura 1,5 meses\)/);
+    assert.match(n.message, /44 días × 8 h por día = 240 h por persona y por mes \(el trabajo dura 1,5 meses\)/);
   });
   test('con horas extra cargadas en el puesto (líneas de antes): sin aviso', () => {
     const items = probe('PRB-26'); items.labor[0].overtime = [{ id: 'o', hours: 3, basis: 'per_active_day', premiumPct: 50 }];
@@ -121,8 +122,19 @@ describe('P-22: por tiempo usado, más horas que las normales del mes sin horas 
     q.labor.push({ ...structuredClone(q.labor[0]), id: 'copia' });
     const ns = computeQuote(q).completeness.notices.filter((x) => x.id === 'overtime_hours_over_month');
     assert.equal(ns.length, 1);
-    assert.match(ns[0].message, /^«Soldador» \(2 personas\): 22 días × 10 h/);
+    assert.match(ns[0].message, /^«Soldador» \(2 personas\): este trabajo los ocupa 22 días × 10 h/);
     assert.deepEqual(ns[0].targets.map((t) => t.index), [0, 1]);
+  });
+  test('0.25.2 (COT-0027): puestos distintos con las mismas horas van en un solo aviso; mes completo dice que las horas de más no están en el costo', () => {
+    const q = probe('PRB-26');
+    q.activity.activeDaysPerMonth = 25; q.activity.hoursPerActiveDay = 8;
+    q.labor[0].fullMonth = true;
+    q.labor.push({ ...structuredClone(q.labor[0]), id: 'hse', role: 'Tecnico hse' });
+    const r = computeQuote(q);
+    const ns = r.completeness.notices.filter((x) => x.id === 'overtime_hours_over_month');
+    assert.equal(ns.length, 1);
+    assert.match(ns[0].message, /^«Soldador» y «Tecnico hse»: este trabajo los ocupa 25 días × 8 h = 200 h por mes, y sus horas normales del mes son 176 h \(22 días de 8 h\)\. Sus sueldos del mes pagan esas 176 h: las 24 h de más no están en el costo\./);
+    assert.ok(!noticeIds(r).includes('over_capacity'));
   });
   test('el aviso no cambia el puntaje', () => {
     const a = computeQuote(probe('PRB-26'));

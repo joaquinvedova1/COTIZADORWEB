@@ -176,3 +176,19 @@ export function looksLikeVehicleName(name) {
   const text = typeof name === 'string' ? name : '';
   return VEHICLE_WORDS.test(text) && !WORKING_WORDS.test(text);
 }
+
+/**
+ * ¿La línea de cotización es un VEHÍCULO propio? Por su familia, por su nombre (cargado en blanco,
+ * sin familia) o porque ya se cargó con 0 h en la locación y viaja por sus medios. Lo usan la
+ * pantalla (orden de la ficha) y, desde la 0.25.2, el motor por tiempo usado: sólo un vehículo
+ * conserva "horas con el motor andando" (0 = sólo viaja, el combustible va por km).
+ */
+export function isVehicleEquipmentLine(line) {
+  if (!line || typeof line !== 'object') return false;
+  if (line.acquisition === 'rented' || line.acquisition === 'outsourced') return false;
+  if (isVehicleFamily(line.familyId)) return true;
+  if ((!line.familyId || line.familyId === 'other') && looksLikeVehicleName(line.name)) return true;
+  const m = line.mobilization && typeof line.mobilization === 'object' ? line.mobilization : {};
+  const raw = line.hoursPerActiveDay;
+  return !(raw === null || raw === undefined || raw === '') && Number(raw) === 0 && m.mode === 'self';
+}

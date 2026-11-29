@@ -2111,7 +2111,7 @@ function capacityBanner(v) {
   }
   const names = (n) => (n.targets || []).map((t) => `"${t.name}"`).join(', ');
   const title = idle ? `Este precio no cobra ${money(idle.amount)} por mes de lo que cuesta tener a ${names(idle)}.` : `Esta cotización le pide más horas que las de su mes a ${names(over)}.`;
-  const text = idle ? 'Está bien si otros trabajos pagan el resto de su mes. Si sólo tiene este trabajo, el precio queda corto.' : 'Revisá los días, sus horas o las horas que trabaja por mes.';
+  const text = idle ? 'Está bien si otros trabajos pagan el resto de su mes. Si sólo tiene este trabajo, el precio queda corto.' : 'Corregí sus horas por mes si trabaja más. En "Ver por qué" está de dónde sale cada número.';
   const node = alertLine('warning', title, text, button('Ver por qué', { variant: 'link', size: 'sm', onClick: () => v.openDeep('completeness'), attrs: { 'aria-controls': v.ids.deep_completeness } }));
   node.classList.add('qr-capacity');
   return node;

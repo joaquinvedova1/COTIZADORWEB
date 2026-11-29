@@ -49,12 +49,22 @@ test('con las horas que trabaja por mes iguales a las que se cobran, el aviso de
   near(computeQuote(q).model.labor.lines[0].time.hourlyCost, computeQuote(perDay(2)).model.labor.lines[0].time.hourlyCost * 11, 1);
 });
 
-test('más horas que las del mes del recurso: aviso de exceso', () => {
+test('más horas que las del mes del recurso: el puesto va en "Más horas que las normales del mes" (0.25.2, sin repetir)', () => {
   const q = perDay(26, { labor: [operator()], equipment: [] });
-  const n = notice(q, 'over_capacity');
-  assert.ok(n);
-  assert.match(n.message, /208 de 176 h/);
+  assert.equal(notice(q, 'over_capacity'), undefined);
+  assert.match(notice(q, 'overtime_hours_over_month').message, /26 días × 8 h = 208 h por mes, y sus horas normales del mes son 176 h \(22 días de 8 h\)/);
   assert.equal(notice(q), undefined);
+});
+
+test('equipo con más horas que las de su mes: dice de dónde sale cada número (0.25.2, COT-0027)', () => {
+  const own = notice(perDay(25, { labor: [], equipment: [crane()] }), 'over_capacity');
+  assert.match(own.message, /«Hidrogrúa»: este trabajo lo usa 25 días × 8 h = 200 h por mes y su valor hora reparte lo que cuesta tenerlo en 176 h \(sus horas por mes para clientes\)\. Así el precio le cobra el 114 % de lo que cuesta tenerlo en el mes\./);
+  // Sin horas cargadas: se toman las normales de la cuadrilla y lo dice.
+  const none = notice(perDay(25, { labor: [], equipment: [crane({ billableHoursPerMonth: null })] }), 'over_capacity');
+  assert.match(none.message, /no tiene cargadas sus horas por mes, así que se toman 176 h/);
+  assert.equal(none.focus, 'equipment.0.billableHoursPerMonth');
+  // Con mes completo cuesta su mes aunque trabaje más horas: sin aviso.
+  assert.equal(notice(perDay(25, { labor: [], equipment: [crane({ fullMonth: true })] }), 'over_capacity'), undefined);
 });
 
 test('no aplica cobrando por mes, con el método anterior ni sin días estimados', () => {
