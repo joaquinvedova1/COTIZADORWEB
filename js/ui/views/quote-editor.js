@@ -1758,7 +1758,7 @@ function chargeLoaded(quote) {
 
 /** Avisos informativos (completeness.notices) que también se muestran en su paso. */
 // 0.25.0 (PR 8): suman los avisos de combustible del cliente (P-20) y de horas sobre las normales (P-22).
-const STEP_NOTICE_IDS = new Set(['idle_capacity', 'over_capacity', 'fixed_costs_absorbed', 'labor_fractional_headcount', 'closed_single_trip', 'guarantee_above_estimate', 'no_fuel_travels', 'client_fuel_external_not_summed', 'overtime_hours_over_month']);
+const STEP_NOTICE_IDS = new Set(['idle_capacity', 'over_capacity', 'fixed_costs_absorbed', 'labor_fractional_headcount', 'closed_single_trip', 'guarantee_above_estimate', 'no_fuel_travels', 'client_fuel_external_not_summed', 'overtime_hours_over_month', 'equipment_working_hours']);
 
 /** Índices de los externos (equipment) con "¿Recuperás ese IVA?" sin definir. */
 export function undefinedVatRecoveryRows(quote) {
@@ -1805,8 +1805,10 @@ function buildStepNotices(stepId, { getQuote = () => null, onReveal = null, onFo
    * como costo fijo. No escribe horas ni montos. Se deshace destildando la casilla de su tarjeta.
    */
   const fullMonthActions = (n) => {
-    if (n.id !== 'idle_capacity' || typeof onChargeFullMonth !== 'function' || !Array.isArray(n.rows)) return [];
-    return n.rows.filter((row) => row.list === stepId).map((row) => goButton(`"${row.name}" sólo tiene este trabajo: cobrar su mes completo acá`, () => onChargeFullMonth(row)));
+    if ((n.id !== 'idle_capacity' && n.id !== 'over_capacity') || typeof onChargeFullMonth !== 'function' || !Array.isArray(n.rows)) return [];
+    // 0.25.3 (M1): un equipo con horas de más también puede quedar en este trabajo todo el mes.
+    const rows = n.id === 'over_capacity' ? n.rows.filter((row) => row.list === 'equipment' && !row.fullMonth) : n.rows;
+    return rows.filter((row) => row.list === stepId).map((row) => goButton(`"${row.name}" sólo tiene este trabajo: cobrar su mes completo acá`, () => onChargeFullMonth(row)));
   };
   /**
    * Externos guardados con "¿Recuperás ese IVA?" sin definir (0.24.0, P-11, decisión D6): un botón
@@ -1861,7 +1863,7 @@ function buildStepNotices(stepId, { getQuote = () => null, onReveal = null, onFo
           'li',
           { class: ['qe-notice', n.severity === 'warning' ? 'is-orange' : 'is-info'] },
           h('span', { class: ['dot', n.severity === 'warning' ? 'dot-orange' : 'dot-blue'], 'aria-hidden': 'true' }),
-          h('span', {}, h('strong', {}, `${n.label}: `), n.message, ' ', ...(fullMonthActions(n).length ? fullMonthActions(n).flatMap((b) => [b, ' ']) : [offeredRateAction(n) || actionFor(n, quote)])),
+          h('span', {}, h('strong', {}, `${n.label}: `), n.message, ' ', ...(fullMonthActions(n).length ? [...fullMonthActions(n).flatMap((b) => [b, ' ']), n.id === 'over_capacity' ? actionFor(n, quote) : null] : [offeredRateAction(n) || actionFor(n, quote)])),
         )),
       );
     },

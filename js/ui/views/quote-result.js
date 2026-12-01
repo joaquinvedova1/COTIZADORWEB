@@ -2094,8 +2094,9 @@ function draftBanner(v) {
  */
 function capacityBanner(v) {
   const notices = (v.r.completeness && v.r.completeness.notices) || [];
-  const idle = notices.find((n) => n && n.id === 'idle_capacity');
-  const over = notices.find((n) => n && n.id === 'over_capacity');
+  // 0.25.3 (A1, M1): los informativos (poco peso en el costo) quedan en su paso, no arriba del precio.
+  const idle = notices.find((n) => n && n.id === 'idle_capacity' && n.severity !== 'info');
+  const over = notices.find((n) => n && n.id === 'over_capacity' && n.severity !== 'info');
   const drift = notices.find((n) => n && n.id === 'month_hours_drift');
   if (!idle && !over && !drift) return null;
   if (drift) {

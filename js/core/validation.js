@@ -201,6 +201,8 @@ export function validateQuote(quote) {
     check(`equipment.${i}.hoursPerActiveDay`, e.hoursPerActiveDay, 'hoursPerDay');
     // 0.18.0: horas por día en el trabajo (por tiempo usado) y horas por mes en el servicio (por mes).
     check(`equipment.${i}.assignedHoursPerDay`, e.assignedHoursPerDay, 'hoursPerDay');
+    // 0.25.3 (§36.7): horas que trabaja de verdad por día (opcional; vacío = todas las asignadas).
+    check(`equipment.${i}.workingHoursPerDay`, e.workingHoursPerDay, 'hoursPerDay');
     check(`equipment.${i}.assignedHoursPerMonth`, e.assignedHoursPerMonth, 'hours');
     check(`equipment.${i}.assignedHoursPerUnit`, e.assignedHoursPerUnit, 'hours');
     // Mantenimiento y neumáticos (PLAN-2026-007): montos y vidas útiles no negativos.

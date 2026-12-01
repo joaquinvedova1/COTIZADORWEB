@@ -39,7 +39,8 @@ import { billingTaxInfo } from './billing-taxes-engine.js';
 import { summarizeEconomicBase } from './economic-base-engine.js';
 import { externalFiscal, externalFuelMode } from './external-engine.js';
 import { computeMobilization } from './mobilization-engine.js';
-import { computeEquipmentLine } from './equipment-engine.js';
+import { computeEquipmentLine, workingHoursOf } from './equipment-engine.js';
+import { isVehicleEquipmentLine } from '../domain/equipment-catalog.js';
 import { proposeServiceShares, staleDedicationOf, staleDedicationMessage } from './utilization-engine.js';
 import { normalizeRules } from './commercial-rules-engine.js';
 import { overtimeWorkOf } from './overtime-work-engine.js';
@@ -1751,14 +1752,23 @@ export function fixedCostsAbsorbedNotice(quote = {}, model = null, activeDays = 
  *   horas del mes  = las que dividen su costo del mes para el valor hora (`billableHoursPerMonth`)
  *   sin cobrar acá = (horas del mes − horas pagadas) × valor hora × personas o unidades
  *
- * Se avisa cuando algún recurso queda cubierto en menos de la mitad de su mes (IDLE_NOTICE_BELOW_PCT)
- * o cuando la cotización le pide más horas que las de su mes.
+ * Se avisa cuando algún recurso queda sin cobrar más del 10 % de su mes (cubierto en menos de
+ * IDLE_NOTICE_BELOW_PCT, 0.25.3, auditoría A1; antes, menos de la mitad) o cuando la cotización le
+ * pide más horas que las de su mes. Entre IDLE_WARNING_BELOW_PCT y IDLE_NOTICE_BELOW_PCT el aviso
+ * es informativo (azul, en su paso), salvo que lo sin cobrar pase IDLE_WARNING_COST_PCT del costo
+ * total del mes: ahí es para revisar, como debajo de la mitad.
  * @param {object} quote
  * @param {object} model buildCostModel(quote)
  * @param {number} activeDays D con la actividad estimada
  * @returns {object|null}
  */
-export const IDLE_NOTICE_BELOW_PCT = 50;
+export const IDLE_NOTICE_BELOW_PCT = 90;
+/** Debajo de este % del mes, lo sin cobrar siempre es para revisar (el umbral de la 0.23.0). */
+export const IDLE_WARNING_BELOW_PCT = 50;
+/** Entre 50 y 90 %, para revisar si lo sin cobrar supera este % del costo total del mes. */
+export const IDLE_WARNING_COST_PCT = 5;
+/** Horas de más de un equipo: para revisar (arriba del precio) desde este % del costo total del mes (M1). */
+export const OVER_EQUIPMENT_WARNING_COST_PCT = 1;
 /**
  * Avisos de capacidad de los recursos propios (0.23.1): devuelve, juntos, el de horas del mes que la
  * cotización no paga (`idle_capacity`) y el de más horas que las del mes (`over_capacity`). Antes
@@ -1769,9 +1779,26 @@ export const IDLE_NOTICE_BELOW_PCT = 50;
  * las de su mes (hace falta otro).
  * @returns {object[]}
  */
-export function capacityNotices(quote = {}, model = null, activeDays = 0, { skipLabor = null } = {}) {
+export function capacityNotices(quote = {}, model = null, activeDays = 0, { skipLabor = null, totalCost = null } = {}) {
   const rows = capacityRows(quote, model, activeDays);
-  return rows.length ? capacityNoticesFrom(rows, { days: nonNegative(activeDays), skipLabor }) : [];
+  return rows.length ? capacityNoticesFrom(rows, { days: nonNegative(activeDays), skipLabor, totalCost, quote, model }) : [];
+}
+
+/**
+ * De dónde salen las horas del mes de un equipo propio (0.25.3, M1), para el aviso de horas de más:
+ * las cargadas en Recursos o en su tarjeta, o las que se toman por defecto (las del día de trabajo
+ * × 22 días, o × 30 con más de 12 h por día; como mínimo, las normales de la cuadrilla).
+ */
+function equipmentMonthSource(quote, index, month) {
+  const line = objectList(quote && quote.equipment)[index] || {};
+  const fmt = (v) => formatNumber(v, { decimals: Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1 });
+  if (nonNegative(line.billableHoursPerMonth) > 0) {
+    return typeof line.sourceId === 'string' && line.sourceId !== '' ? 'sus horas por mes para clientes, cargadas en Recursos' : 'sus horas por mes para clientes, cargadas en su tarjeta';
+  }
+  const dayHours = Math.min(nonNegative(isPlainObject(quote && quote.activity) ? quote.activity.hoursPerActiveDay : 0), 24);
+  const days = dayHours > 12 ? 30 : 22;
+  if (dayHours > 0 && Math.abs(dayHours * days - month) < 0.05) return `no tiene cargadas sus horas por mes, así que se toman ${fmt(month)} h = ${days} días de ${fmt(dayHours)} h`;
+  return `no tiene cargadas sus horas por mes, así que se toman ${fmt(month)} h, las normales del mes del personal`;
 }
 
 /**
@@ -1815,17 +1842,21 @@ export function capacityRows(quote = {}, model = null, activeDays = 0) {
   return rows;
 }
 
-function capacityNoticesFrom(rows, { days = 0, skipLabor = null } = {}) {
+function capacityNoticesFrom(rows, { days = 0, skipLabor = null, totalCost = null, quote = {}, model = null } = {}) {
   const h = (v) => formatNumber(v, { decimals: Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1 });
   const names = (list) => list.map((r) => `"${r.name}" (${h(r.used)} de ${h(r.month)} h)`).join(', ');
   const out = [];
+  const cost = Number.isFinite(Number(totalCost)) ? nonNegative(totalCost) : 0;
   const idle = rows.filter((r) => !r.fullMonth && r.pct < IDLE_NOTICE_BELOW_PCT && r.idleAmount > 0.005);
   if (idle.length) {
     const amount = idle.reduce((acc, r) => acc + r.idleAmount, 0);
+    // 0.25.3 (A1): desde que quede sin cobrar más del 10 % del mes. Entre 50 y 90 % es informativo,
+    // salvo que lo sin cobrar pese más del 5 % del costo total; debajo de 50 %, para revisar como siempre.
+    const warning = idle.some((r) => r.pct < IDLE_WARNING_BELOW_PCT) || amount > cost * (IDLE_WARNING_COST_PCT / 100);
     out.push({
       id: 'idle_capacity',
       step: idle[0].list,
-      severity: 'warning',
+      severity: warning ? 'warning' : 'info',
       label: 'Horas del mes que esta cotización no paga',
       message: `Esta cotización paga sólo una parte del mes de ${names(idle)}. Quedan ${formatMoney(amount)} por mes de lo que cuesta tenerlos que acá no se cobran. Está bien si otros trabajos pagan ese tiempo. Si alguno sólo tiene este trabajo, el precio queda corto: en su tarjeta (Personal o Equipos) marcá "Sólo tiene este trabajo" y esta cotización cobra su mes completo.`,
       focus: `${idle[0].list}.${idle[0].index}.fullMonth`,
@@ -1842,18 +1873,31 @@ function capacityNoticesFrom(rows, { days = 0, skipLabor = null } = {}) {
     && !(r.list === 'equipment' && r.fullMonth));
   if (over.length) {
     const how = (r) => (days > 0 && r.perDay > 0 ? `${h(days)} días × ${h(r.perDay)} h = ` : '');
+    // M1 (0.25.3): lo que el precio cobra de más por un equipo = las horas de más × su valor hora de tenerlo.
+    const eqModel = model && Array.isArray(model.equipment) ? model.equipment : [];
+    const extraOf = (r) => {
+      const m = eqModel[r.index];
+      const hourly = m && m.time ? nonNegative(m.time.hourlyCost) : 0;
+      return Math.max(0, r.used - r.month) * hourly * nonNegative(m && m.quantity);
+    };
     const sentence = (r) => {
       if (r.list === 'equipment') {
-        const source = r.ownHours ? 'sus horas por mes para clientes' : `no tiene cargadas sus horas por mes, así que se toman ${h(r.month)} h`;
-        return `«${r.name}»: este trabajo lo usa ${how(r)}${h(r.used)} h por mes, pero lo que cuesta tenerlo en el mes se reparte en ${h(r.month)} h (${source}). Así el precio cobra de más: el ${formatNumber((r.used / r.month) * 100, { decimals: 0 })} % de su costo del mes. Si trabaja ${h(r.used)} h o más por mes, cargalas en «horas por mes que trabaja para clientes» (en su tarjeta o en Recursos).`;
+        // De dónde salen las horas de su mes (como el aviso de personal de la 0.25.2) y la salida
+        // "Sólo tiene este trabajo" si el equipo queda en la obra todo el mes.
+        const source = equipmentMonthSource(quote, r.index, r.month);
+        const extra = extraOf(r);
+        return `«${r.name}»: este trabajo lo usa ${how(r)}${h(r.used)} h por mes, pero lo que cuesta tenerlo en el mes se reparte en ${h(r.month)} h (${source}). Así el precio cobra de más: el ${formatNumber((r.used / r.month) * 100, { decimals: 0 })} % de su costo del mes${extra > 0.005 ? ` (+${formatMoney(extra)} por mes)` : ''}. Si queda en este trabajo todo el mes, marcá "Sólo tiene este trabajo" en su tarjeta: cobra su mes completo, ni más ni menos. Si trabaja ${h(r.used)} h o más por mes para clientes, cargalas en «horas por mes que trabaja para clientes» (en su tarjeta o en Recursos).`;
       }
       const source = r.fullMonth ? 'sus horas normales del mes' : r.ownHours ? 'sus horas por mes para clientes' : 'sus horas normales del mes';
       return `«${r.name}»: este trabajo le pide ${how(r)}${h(r.used)} h por mes y su mes tiene ${h(r.month)} h (${source}). Si trabaja más horas para clientes, corregilas; si no, hace falta otra persona igual o menos días.`;
     };
+    // M1 (0.25.3): si sólo hay equipos y lo que cobran de más pesa menos del 1 % del costo total, el
+    // aviso es informativo (en el paso Equipos, no arriba del precio).
+    const minor = over.every((r) => r.list === 'equipment') && over.reduce((acc, r) => acc + extraOf(r), 0) < cost * (OVER_EQUIPMENT_WARNING_COST_PCT / 100);
     out.push({
       id: 'over_capacity',
       step: over[0].list,
-      severity: 'warning',
+      severity: minor ? 'info' : 'warning',
       label: 'Más horas que las del mes del recurso',
       message: over.map(sentence).join(' '),
       focus: `${over[0].list}.${over[0].index}.${over[0].fullMonth && over[0].list === 'labor' ? 'normalHoursPerMonth' : 'billableHoursPerMonth'}`,
@@ -1862,6 +1906,45 @@ function capacityNoticesFrom(rows, { days = 0, skipLabor = null } = {}) {
     });
   }
   return out;
+}
+
+/**
+ * Equipo en la obra pero parado parte del día (0.25.3, auditoría A2, CALCULATION_RULES §36.7). Por
+ * tiempo usado, un equipo propio que no es vehículo cobra combustible, mantenimiento y neumáticos por
+ * hora en todas sus horas asignadas, salvo que se carguen las horas que trabaja de verdad
+ * (`workingHoursPerDay`). Si no las tiene y usarlo cuesta más que tenerlo en esta cotización, avisa
+ * (informativo, en el paso Equipos): un grupo electrógeno en espera puede quedar 3 o 4 veces más caro.
+ * No cambia ningún número.
+ * @returns {object|null}
+ */
+export function equipmentWorkingHoursNotice(quote = {}, model = null, activeDays = 0) {
+  if (!model || !usesTimeBasis(quote)) return null;
+  const D = nonNegative(activeDays);
+  if (!(D > 0)) return null;
+  const eqModel = Array.isArray(model.equipment) ? model.equipment : [];
+  const fmt = (v) => formatNumber(v, { decimals: Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1 });
+  const rows = [];
+  objectList(quote.equipment).forEach((e, index) => {
+    const m = eqModel[index];
+    if (!m || m.acquisition !== 'owned' || isVehicleEquipmentLine(e) || workingHoursOf(e) !== null) return;
+    if (!(m.operation && m.operation.totalPerHour > 0) || !(m.hoursPerActiveDay > 0) || !(m.quantity > 0)) return;
+    const use = nonNegative(m.variablePerActiveDay) * D;
+    const holding = m.fullMonth ? nonNegative(m.fixedMonthly) : nonNegative(m.ownershipPerActiveDay) * D;
+    if (!(use > holding + 0.005)) return;
+    const name = (typeof e.name === 'string' && e.name.trim()) || 'Equipo';
+    rows.push({ index, name, hoursPerDay: m.hoursPerActiveDay, use, holding });
+  });
+  if (!rows.length) return null;
+  return {
+    id: 'equipment_working_hours',
+    step: 'equipment',
+    severity: 'info',
+    label: '¿Queda parado parte del día?',
+    message: rows.map((r) => `"${r.name}" cobra combustible y mantenimiento las ${fmt(r.hoursPerDay)} h asignadas por día (${formatMoney(r.use)} por mes). Si parte del día queda parado, cargá las horas que trabaja de verdad.`).join(' '),
+    focus: `equipment.${rows[0].index}.workingHoursPerDay`,
+    targets: rows.map((r) => ({ list: 'equipment', index: r.index, name: r.name })),
+    rows,
+  };
 }
 
 /**

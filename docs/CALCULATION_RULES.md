@@ -2203,7 +2203,7 @@ horas del mes   = horas que dividen su costo del mes para el valor hora
 sin cobrar acá  = (horas del mes − horas pagadas) × valor hora × personas o unidades
 ```
 
-- Aviso `idle_capacity` si algún recurso propio tiene % del mes < 50 (`IDLE_NOTICE_BELOW_PCT`). Monto = suma de "sin cobrar acá" de esos recursos.
+- Aviso `idle_capacity` si algún recurso propio tiene % del mes < 50 (`IDLE_NOTICE_BELOW_PCT`). Monto = suma de "sin cobrar acá" de esos recursos. **Desde la 0.25.3: < 90 %, con severidad según §36.7.**
 - Aviso `over_capacity` si horas pagadas > horas del mes.
 - Ejemplo: operador de $ 1.760.000 por mes y 176 h, 2 días de 8 h: paga 16 h (9 %); quedan 160 h × $ 10.000 = $ 1.600.000 por mes sin cobrar acá. Poniendo 16 h como horas que trabaja por mes, el valor hora pasa a $ 110.000 y la cotización paga el mes entero.
 - "Usado en" (Recursos): la parte del mes de cada cotización por tiempo usado es ese mismo % × personas o unidades, con los datos crudos de la cotización (`timeShareOf`). Sin actividad estimada no hay %.
@@ -2244,6 +2244,46 @@ equipo (no vehículo) por día = horas asignadas × (tenerlo ÷ horas del mes + 
 **Qué cambia:** sólo las líneas por tiempo usado de equipos que no son vehículo y tenían cargadas horas andando distintas de las asignadas. Caso COT-0027: un autoelevador con 0 h andando no cobraba su mantenimiento de $ 30.000/h; ahora suma 8 h × $ 30.000 por día. Cobrando por mes o con el método anterior nada cambia. Pedido de Joaco: la pregunta "Horas con el motor andando" confundía y es la regla de una sola pregunta por recurso (§36.1).
 
 Avisos (sin cambio de fórmula): un puesto que ya tiene `overtime_hours_over_month` no se repite en `over_capacity`; los puestos con las mismas horas van en un solo aviso; un equipo con mes completo no entra en `over_capacity` (cuesta su mes aunque trabaje más horas). Cada aviso dice de dónde sale cada número (días × horas del trabajo; horas normales = días de esa jornada; horas del mes del equipo cargadas o tomadas por defecto).
+
+### 36.7 Equipo en la obra pero parado parte del día; avisos de horas (0.25.3, auditoría financiera de lanzamiento)
+
+**A2 · horas que trabaja de verdad (cambio de fórmula, sólo con el dato nuevo).** Archivo: `js/engines/equipment-engine.js` (`computeEquipmentLine`, `workingHoursOf`). Dato nuevo opcional de la línea de equipo propio: `workingHoursPerDay` (0–24). No se reutiliza `hoursPerActiveDay` (en las líneas que no son vehículo trae valores viejos que §36.6 dejó de leer). Sólo rige por tiempo usado y en un equipo que **no** es vehículo (`isVehicleEquipmentLine`); un vehículo sigue con `hoursPerActiveDay` (§36.6).
+
+```
+horas asignadas (h_a)  = assignedHoursPerDay hasta el día de trabajo, o el día de trabajo (§36)
+horas de trabajo (h_t) = min(workingHoursPerDay, h_a)          vacío / null / texto / negativo = h_a
+tenerlo por día        = posesión del mes ÷ horas del mes × h_a × cantidad          (sin cambio)
+usarlo por día         = (combustible + mantenimiento + neumáticos por hora) × h_t × cantidad
+```
+
+- Vacío = todas las asignadas: **ninguna cotización guardada cambia** (verificado con `computeQuote` antes y después en la demo, las plantillas, `tests/fixtures`, los casos del baseline y los escenarios y sondas del Test Lab: 172 casos, mismos totales y mismos avisos).
+- 0 = está en la obra y no trabaja: sólo tenerlo. Más que las asignadas: se cuentan las asignadas y la línea avisa (`equipment.N.workingHoursPerDay`, severidad `warning`).
+- Con "Sólo tiene este trabajo" (§36.5): tenerlo es el mes entero (fijo) y usarlo, por las horas de trabajo. Cobrando por mes o con el método anterior el dato no se lee: ahí la tarjeta ya pide las horas de uso por día (`hoursPerActiveDay`, con el tope de §36.3).
+- Pantalla: dentro del plegable "Cambiar sus datos sólo en esta cotización" (o "Más detalle"), sólo si el equipo cobra algo por hora de uso (consumo, mantenimiento o neumáticos por hora) o ya tiene el dato. "Ver cálculo" muestra las dos cantidades de horas.
+- Se conserva al "Actualizar en esta cotización" (`KEEP_ON_UPDATE`) y al duplicar. Sin cambio de esquema (campo opcional de la línea).
+
+Caso (informe FINANCIERA-COSTOS §3): grupo electrógeno de 100 kVA, cobro por día, 20 días × 10 h; reposición $ 45.000.000 a 10 años y seguro $ 150.000 por año (posesión $ 387.500 por mes, 176 h por mes = $ 2.201,70 la hora); 12 L/h a $ 1.500 y $ 6.000/h de mantenimiento. Estructura 12 %, imprevistos 3 %, impuestos 4,5 %, margen 15 % (`tests/engines/parado-y-avisos-0-25-3.test.js`).
+
+| | Equipos propios (mes) | Combustible (mes) | Sugerida por día |
+|---|---:|---:|---:|
+| Sin el dato (igual que 0.25.2) | 1.640.340,91 | 3.600.000 | 382.800 |
+| `workingHoursPerDay = 2` | 680.340,91 (tenerlo 440.340,91 + mantenimiento 240.000) | 720.000 | 101.900 |
+
+**Aviso `equipment_working_hours`** (informativo, paso Equipos, fuera del puntaje, nunca arriba del precio): por tiempo usado, un equipo propio que no es vehículo, sin `workingHoursPerDay`, con costo de uso por hora > 0 y cuyo uso en la cotización (combustible + mantenimiento + neumáticos del mes) supera lo que cuesta tenerlo en ella. Dice el monto del uso por mes y lleva al campo. No cambia ningún número.
+
+**H3 · vehículo por nombre** (`looksLikeVehicleName`, `js/domain/equipment-catalog.js`): palabras enteras (con plurales comunes y «automóvil»). «Autoclave», «Plataforma autoelevable», «Hormigonera autopropulsada», «Combinada», «Microtunelera», «Semielaborado», «Tractor con desmalezadora» y «Camión regador» dejan de ser vehículo: por tiempo usado su `hoursPerActiveDay` viejo ya no se lee (§36.6) y cobran su uso por hora en las horas asignadas. Siguen siendo vehículo «Camioneta 4x4», «Semi (tractor + semirremolque)», «Camión», «Hilux», «Combi», «Micro», «Auto». Ninguna línea de la demo, las plantillas, los fixtures ni el Test Lab cambia.
+
+**A1 · umbrales de `idle_capacity`** (sin cambio de fórmula ni de totales; `js/engines/completeness-engine.js`):
+
+| % del mes cubierto | Severidad |
+|---|---|
+| < 50 % (`IDLE_WARNING_BELOW_PCT`) | `warning` (como desde la 0.23.0; arriba del precio) |
+| 50 % a < 90 % (`IDLE_NOTICE_BELOW_PCT`) | `info` (en su paso y en "Para tener en cuenta"), salvo que lo sin cobrar de la cotización supere el 5 % de su costo total del mes (`IDLE_WARNING_COST_PCT`): `warning` |
+| ≥ 90 % | sin aviso |
+
+Mismo texto, mismo monto y el mismo botón "Sólo tiene este trabajo". Caso del test: operario de $ 1.300.000 con 140 h por mes, 15 días × 6 h = 90 h (64 %): antes sin aviso; ahora avisa 50 h × $ 9.285,71 = $ 464.286 por mes sin cobrar (`warning`, pesa más del 5 % del costo); con un insumo de $ 50.000.000 por mes en la misma cotización, el mismo aviso es `info`.
+
+**M1 · `over_capacity` de un equipo:** dice de dónde salen las horas de su mes (las cargadas en Recursos o en su tarjeta, o "176 h = 22 días de 8 h" por defecto), cuánto cobra de más por mes (horas de más × valor hora de tenerlo) y ofrece "Sólo tiene este trabajo" (botón en el paso Equipos). Si el aviso es sólo de equipos y lo que cobran de más pesa menos del 1 % del costo total del mes (`OVER_EQUIPMENT_WARNING_COST_PCT`), es `info`: queda en el paso, no arriba del precio. El aviso arriba del precio del Resultado sólo toma los `warning`.
 
 ## 37. Una sola lista "Insumos y materiales" (0.22.0, PLAN-2026-027)
 

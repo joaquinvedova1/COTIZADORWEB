@@ -1126,6 +1126,8 @@ export function timeEquipmentUseText(line) {
   const units = line.quantity > 0 && Math.abs(line.quantity - 1) > EPS ? ` × ${n2(line.quantity)} unidades` : '';
   const full = equipmentFullHourRate(line);
   if (full !== null) return `${n2(t.hoursPerDay)} h asignado × ${formatMoney(full)} la hora${units} = ${formatMoney((line.ownershipPerActiveDay || 0) + (line.variablePerActiveDay || 0))} por día de trabajo`;
+  // 0.25.3 (§36.7): con las horas que trabaja de verdad, el uso va por esas horas.
+  if (line.working) return `Asignado: ${formatMoney(line.ownershipPerActiveDay)} por día de trabajo (${n2(t.hoursPerDay)} h × ${formatMoney(t.hourlyCost)} la hora${units}) · trabajando ${n2(line.working.hoursPerDay)} h (combustible y mantenimiento): ${formatMoney(line.variablePerActiveDay)} por día de trabajo`;
   return `Asignado: ${formatMoney(line.ownershipPerActiveDay)} por día de trabajo (${n2(t.hoursPerDay)} h × ${formatMoney(t.hourlyCost)} la hora${units}) · motor andando: ${formatMoney(line.variablePerActiveDay)} por día de trabajo`;
 }
 
@@ -1165,7 +1167,7 @@ export function timeEquipmentJobText(r, line) {
   const units = line.quantity > 0 && Math.abs(line.quantity - 1) > EPS ? `${n2(line.quantity)} unidades × ` : '';
   const full = equipmentFullHourRate(line);
   if (full !== null) return `${units}${n2(t.hoursPerDay)} h × ${daysCountText(days)} × ${formatMoney(full)} la hora = ${formatMoney(((line.ownershipPerActiveDay || 0) + (line.variablePerActiveDay || 0)) * days)} en el trabajo`;
-  return `Asignado: ${units}${n2(t.hoursPerDay)} h × ${daysCountText(days)} × ${formatMoney(t.hourlyCost)} la hora = ${formatMoney((line.ownershipPerActiveDay || 0) * days)} · motor andando (combustible y mantenimiento): ${formatMoney((line.variablePerActiveDay || 0) * days)} · en el trabajo`;
+  return `Asignado: ${units}${n2(t.hoursPerDay)} h × ${daysCountText(days)} × ${formatMoney(t.hourlyCost)} la hora = ${formatMoney((line.ownershipPerActiveDay || 0) * days)} · ${line.working ? `trabajando ${n2(line.working.hoursPerDay)} h por día` : 'motor andando'} (combustible y mantenimiento): ${formatMoney((line.variablePerActiveDay || 0) * days)} · en el trabajo`;
 }
 
 /**
