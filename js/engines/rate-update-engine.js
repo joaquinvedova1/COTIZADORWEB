@@ -141,6 +141,29 @@ export function rateUpdateState({ baseRate = null, eecc = null, rateUpdate = nul
 }
 
 /**
+ * Tarifa vigente calculada con costos de antes (0.25.3, auditoría final H1). Con pasos aplicados
+ * la tarifa vigente sale de la FOTO guardada en la primera actualización (es una decisión guardada
+ * del usuario y no se recalcula). Si después cambiaron los costos de la cotización (o el cálculo),
+ * `stale` es verdadero: esto la compara con la sugerida y la mínima de HOY para avisarlo.
+ * @param {ReturnType<typeof rateUpdateState>} state
+ * @param {{ suggestedListRate?: number|null, floorListRate?: number|null }} today  kpis de computeQuote
+ * @returns {null | { rate: number, suggestedRate: number|null, floorRate: number|null, belowFloor: boolean, gapToFloor: number }}
+ */
+export function staleRateCheck(state, { suggestedListRate = null, floorListRate = null } = {}) {
+  if (!state || !state.updated || !state.stale || !isFiniteNumber(state.rate)) return null;
+  const floorRate = isFiniteNumber(floorListRate) ? floorListRate : null;
+  const belowFloor = floorRate !== null && state.rate < floorRate - 1e-6;
+  return {
+    rate: state.rate,
+    suggestedRate: isFiniteNumber(suggestedListRate) ? suggestedListRate : null,
+    floorRate,
+    belowFloor,
+    // Lo que le falta a la vigente para llegar a la mínima de hoy, por unidad de cobro (de lista).
+    gapToFloor: belowFloor ? floorRate - state.rate : 0,
+  };
+}
+
+/**
  * Vista previa de una actualización: incidencia vigente de cada categoría, su aporte
  * (incidencia × %) y la tarifa resultante. La suma de los aportes es el aumento del paso.
  * @param {ReturnType<typeof rateUpdateState>} state

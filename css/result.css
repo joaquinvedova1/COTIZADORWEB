@@ -685,3 +685,34 @@ th.ta-right .qr-th { align-items: flex-end; }
 .qr-sum-line-red .qr-sum-line-text { color: var(--red-text, #b42318); }
 .qr-sum-line .trace-btn { padding-left: 0; }
 .qr-stats-all { margin-bottom: 1.25rem; }
+
+/* ------------------------------------------------------------------
+ * 0.25.3 (auditoría final): avisos del precio que va al cliente (H1, H2),
+ * condiciones del presupuesto (A3) y leyenda del PDF interno (A4)
+ * ------------------------------------------------------------------ */
+.qr-offered-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; }
+.qr-stale-rate, .qr-offered { margin: 0 0 var(--sp-3, 0.75rem); align-items: flex-start; }
+
+.qr-print-internal, .qr-internal-mark { display: none; }
+@page rateos-internal {
+  margin-top: 16mm;
+  @top-center { content: "USO INTERNO · NO ENVIAR AL CLIENTE"; font: 700 9pt sans-serif; color: #b00020; letter-spacing: 0.06em; }
+}
+@media print {
+  body.print-internal:not(.print-client) { page: rateos-internal; }
+  .qr-print-internal {
+    display: block; margin: 0 0 0.35rem; padding: 0.25rem 0.5rem; border: 2px solid #b00020; color: #b00020;
+    font-weight: 800; font-size: 0.85rem; letter-spacing: 0.06em; text-align: center;
+  }
+  /* Marca de agua en cada hoja (los navegadores sin encabezado @page también la repiten). */
+  .qr-internal-mark {
+    display: block; position: fixed; top: 42%; left: 0; right: 0; text-align: center; pointer-events: none;
+    transform: rotate(-28deg); font-size: 64pt; font-weight: 800; color: rgba(176, 0, 32, 0.08); z-index: 0;
+  }
+  .qr-client-conditions { margin-top: 1.2rem; }
+  .qr-client-subtitle { font-size: 12pt; margin: 0 0 0.4rem; }
+  .qr-client-terms { margin: 0; padding-left: 1.1rem; }
+  .qr-client-terms li { padding: 0.15rem 0; }
+}
+.qr-alert-action:has(.qr-offered-actions) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.qr-offered-actions .btn { white-space: normal; text-align: left; }

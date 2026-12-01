@@ -15,6 +15,9 @@ import { DEMO_IDS, demoHydroCraneQuote } from '../domain/demo-data.js';
 import { ACTIVE_QUOTE_STATUSES, SERVICE_TYPES } from '../domain/catalogs.js';
 import { logger } from '../core/logger.js';
 import { isFiniteNumber } from '../core/money.js';
+import { isPlainObject } from '../core/object.js';
+import { createOfferedRecord, normalizeOffered } from '../domain/offered-price.js';
+import { billingUnitOf } from '../domain/billing-units.js';
 
 /**
  * Resumen de una cotización que nunca lanza: si una cotización tiene datos
@@ -61,9 +64,39 @@ export function isExampleQuote(quote) {
   return Boolean(quote) && quote.illustrative === true;
 }
 
-export function createQuoteService({ repository, clock = () => new Date().toISOString(), idFactory = createId }) {
+/**
+ * Precio que hoy saldría en el "PDF para el cliente": la tarifa vigente si se actualizó con
+ * "Actualizar tarifa", si no la comercial (de lista). Una sola regla para el Resultado, el listado
+ * y el registro del precio ofrecido.
+ * @param {{ commercialListRate?: number|null, rateUpdate?: object|null }} summary  kpis + rateUpdate
+ */
+export function clientRateOf(summary) {
+  const s = summary && typeof summary === 'object' ? summary : {};
+  const ru = s.rateUpdate;
+  if (ru && ru.updated && isFiniteNumber(ru.rate)) return ru.rate;
+  return isFiniteNumber(s.commercialListRate) ? s.commercialListRate : null;
+}
+
+export function createQuoteService({ repository, clock = () => new Date().toISOString(), idFactory = createId, appVersion = null }) {
+  const version = typeof appVersion === 'string' && appVersion ? appVersion : (repository && typeof repository.appVersion === 'string' ? repository.appVersion : 'dev');
   async function settings() {
     return repository.getSettings();
+  }
+
+  /**
+   * Registro del precio ofrecido (H2, 0.25.3) con el precio que hoy iría en el PDF del cliente.
+   * La fecha la pone el servicio (o quien llama), nunca el motor.
+   */
+  function offeredFrom(quote, rate, at = clock()) {
+    const unit = billingUnitOf(quote || {});
+    return createOfferedRecord({
+      rate,
+      unit: quote && typeof quote.unit === 'string' ? quote.unit : unit.id,
+      unitLabel: unit.singular,
+      currency: quote && typeof quote.currency === 'string' ? quote.currency : null,
+      at,
+      appVersion: version,
+    });
   }
 
   /**
@@ -121,9 +154,34 @@ export function createQuoteService({ repository, clock = () => new Date().toISOS
       return saved;
     },
 
-    /** Guarda la cotización completa (reemplazo). */
+    /**
+     * Guarda la cotización completa (reemplazo).
+     * Precio ofrecido (H2, 0.25.3): una copia que no trae `offered` (una pestaña abierta antes de
+     * registrarlo) nunca lo borra; y una cotización "Enviada" sin registro lo recibe con el precio
+     * de hoy (p. ej. al cambiar el estado desde el listado).
+     */
     async saveQuote(quote) {
+      if (isPlainObject(quote) && !normalizeOffered(quote.offered) && typeof quote.id === 'string') {
+        const stored = await repository.getQuote(quote.id);
+        const kept = stored ? normalizeOffered(stored.offered) : null;
+        if (kept) return repository.saveQuote({ ...quote, offered: kept });
+        if (quote.status === 'sent') {
+          const summary = safeSummary(quote, await settings());
+          const record = summary.error ? null : offeredFrom(quote, clientRateOf(summary));
+          if (record) return repository.saveQuote({ ...quote, offered: record });
+        }
+      }
       return repository.saveQuote(quote);
+    },
+
+    /**
+     * Registro del precio ofrecido para guardar en `quote.offered` (null si no hay precio).
+     * @param {object} quote
+     * @param {number} rate  precio que se le ofrece al cliente (el del PDF)
+     * @param {string} [at]  fecha ISO; por defecto, la del reloj del servicio
+     */
+    offeredRecord(quote, rate, at) {
+      return offeredFrom(quote, rate, at || clock());
     },
 
     async duplicateQuote(id) {
@@ -134,6 +192,8 @@ export function createQuoteService({ repository, clock = () => new Date().toISOS
       copy.code = await reserveCode();
       copy.name = `${original.name} (copia)`;
       copy.status = 'draft';
+      // La copia es un borrador: no se le ofreció nada a nadie (H2, 0.25.3).
+      delete copy.offered;
       copy.createdAt = clock();
       const saved = await repository.saveQuote(copy);
       track('quote_duplicated', { serviceType: eventServiceType(saved.serviceType) });

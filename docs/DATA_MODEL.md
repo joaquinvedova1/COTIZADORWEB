@@ -176,6 +176,8 @@ Creada por `createEmptyQuote` / `createQuoteFromTemplate`. Campos raíz:
 | `currency` (v3) | moneda en la que calcula la cotización (la de la empresa al crearla) |
 | `offerDate` (v3) | fecha de la oferta `AAAA-MM-DD`: base general de la oferta (las bases de cada valor se comparan contra ella, nunca contra "hoy"). Migradas: la fecha de creación |
 | `exchangeRates` (v3) | `[{ currency, rate, base }]`: tipos de cambio PROPIOS de la cotización para los valores en otra moneda |
+| `offerValidityDays` (0.25.3, opcional) | validez de la oferta en días ("Validez de la oferta (días)", en "Fecha de la oferta y de los precios"). Sólo se imprime en el PDF para el cliente; `null` o ausente = no se imprime. No mueve ningún número |
+| `offered` (0.25.3, opcional) | precio ofrecido al cliente (auditoría final H2): `{ rate, unit, unitLabel, currency, at, appVersion }`. Se guarda al pasar a `sent` (editor, listado o `QuoteService.saveQuote`) y al generar el PDF para el cliente; `at` lo pone el servicio o la UI, nunca el motor. Es un **dato histórico** de lo ofrecido, no un resultado: la cotización se sigue recalculando y el Resultado avisa si el precio de hoy difiere en más de $ 1 ("Mantener el precio ofrecido" lo fija como precio a mano; "Usar el precio de hoy" reemplaza el registro). `QuoteService.saveQuote` nunca lo borra si llega una copia sin el campo. Al duplicar **no** se copia; tampoco pasa a una plantilla. Sin cambio de esquema (sobrevive migraciones, nube y backup porque viaja con la cotización) |
 
 Objetos embebidos:
 
