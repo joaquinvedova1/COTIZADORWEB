@@ -1110,6 +1110,33 @@ export function rateUpdateOf(quote, result) {
   });
 }
 
+/**
+ * ¿Qué pasa si se le cobra al cliente `listRate` (de lista, antes de descuentos) con los costos de
+ * HOY? (0.25.3, auditoría final H1, H2 y A3). Sirve para un precio que no sale del cálculo de hoy:
+ * la tarifa vigente de "Actualizar tarifa" calculada sobre costos viejos, o el precio que se le
+ * ofreció al cliente. Misma regla que `kpis.belowFloor`: por debajo de la tarifa mínima y con
+ * resultado del mes negativo. La pérdida es la del mes con la actividad estimada (el motor de
+ * siempre: costo, impuestos sobre lo facturado y costo financiero del IVA).
+ * @param {object} result  computeQuote()
+ * @param {number} listRate
+ * @returns {null | { listRate, floorListRate, profit, belowFloor, loss, billableUnits }}
+ */
+export function priceCheckAt(result, listRate) {
+  if (!result || !result.ctx || !result.kpis || !isFiniteNumber(listRate) || listRate <= 0) return null;
+  const k = result.kpis;
+  const e = evaluateAt(result.ctx, k.activeDays, listRate);
+  const floor = isFiniteNumber(k.floorListRate) ? k.floorListRate : null;
+  const belowFloor = floor !== null && listRate < floor - 1e-6 && e.profit < -1e-6;
+  return {
+    listRate,
+    floorListRate: floor,
+    profit: e.profit,
+    belowFloor,
+    loss: belowFloor ? -e.profit : 0,
+    billableUnits: e.revenue.billableUnits,
+  };
+}
+
 /** % de Mano de obra propuesto por las paritarias para una cotización (ver proposeLaborRaisePct). */
 export function laborRaiseProposal(quote, agreements, fromPeriod, toPeriod) {
   const q = quote && typeof quote === 'object' ? quote : {};

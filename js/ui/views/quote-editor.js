@@ -59,7 +59,10 @@ import { breakEvenZeroText, unreliableText, closedJobsPerMonth, perBilledUnitAmo
 import { stepOfPath, fieldFromHash, fieldHref } from '../field-links.js';
 import { defaultVolumeTiers, illustrativeInfo, createMobilization, createExternalTerms, withoutSeparateCharges } from '../../domain/quote-factory.js';
 import { emptyBillingTaxes } from '../../domain/billing-taxes.js';
-import { computeQuote } from '../../engines/quote-engine.js';
+import { computeQuote, rateUpdateOf } from '../../engines/quote-engine.js';
+import { clientRateOf } from '../../services/quote-service.js';
+import { normalizeOffered } from '../../domain/offered-price.js';
+import { openRateUpdateDialog } from '../rate-update-ui.js';
 import { completenessTone } from '../../engines/completeness-engine.js';
 import { getPath, setPath, deepClone, isPlainObject } from '../../core/object.js';
 import { formatMoney, formatMoneyCeil, formatMoneyCompact, formatPercent, formatDays, formatNumber, EMPTY } from '../../core/format.js';
@@ -2179,8 +2182,29 @@ function createEditor(root, app, { quote, settings, resources, stepId, restoredD
       logger.warn('Ruta de campo inválida', { path: String(path) });
       return;
     }
+    // H2 (0.25.3): al pasarla a "Enviada" queda registrado el precio que se le ofreció al cliente.
+    if (path === 'status' && value === 'sent' && !normalizeOffered(state.quote.offered)) recordOffered();
     markDirty();
     scheduleRecalc();
+  }
+
+  /** Precio que hoy va en el PDF del cliente (la tarifa vigente o la comercial), o null. */
+  function clientRateNow() {
+    try {
+      const r = state.result || computeQuote(state.quote, { settings: state.settings });
+      return clientRateOf({ ...r.kpis, rateUpdate: rateUpdateOf(state.quote, r) });
+    } catch (error) {
+      logger.warn('No se pudo calcular el precio para el cliente', { message: error && error.message });
+      return null;
+    }
+  }
+
+  /** Guarda en la cotización (en memoria; se sube con el guardado de siempre) el precio ofrecido. */
+  function recordOffered() {
+    const quotes = app.ctx && app.ctx.quotes;
+    if (!quotes || typeof quotes.offeredRecord !== 'function') return;
+    const record = quotes.offeredRecord(state.quote, clientRateNow());
+    if (record) state.quote.offered = record;
   }
 
   /** Cambio estructural: aplica fn(quote) y vuelve a dibujar el paso. */
@@ -2647,7 +2671,7 @@ function createEditor(root, app, { quote, settings, resources, stepId, restoredD
    */
   function templateDefaults(name) {
     const copy = withoutSeparateCharges(deepClone(state.quote));
-    ['id', 'organizationId', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'code', 'status', 'client', 'illustrative', 'templateId'].forEach((key) => {
+    ['id', 'organizationId', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'code', 'status', 'client', 'illustrative', 'templateId', 'offered'].forEach((key) => {
       delete copy[key];
     });
     copy.name = name;
@@ -2816,6 +2840,33 @@ function createEditor(root, app, { quote, settings, resources, stepId, restoredD
           recompute();
           refreshAll();
           drawResult(holder);
+        },
+        // H1 (0.25.3): "Actualizar tarifa" desde el aviso del Resultado. Se guarda antes (el cuadro
+        // lee la cotización guardada) y después se trae sólo la tarifa actualizada.
+        onOpenRateUpdate: readOnly ? null : async () => {
+          await save();
+          if (state.disposed) return;
+          let summary = null;
+          try {
+            summary = { ...state.result.kpis, rateUpdate: rateUpdateOf(state.quote, state.result) };
+          } catch (error) {
+            logger.warn('No se pudo calcular la tarifa vigente', { message: error && error.message });
+            return;
+          }
+          openRateUpdateDialog({
+            app,
+            quote: deepClone(state.quote),
+            summary,
+            onSaved: async () => {
+              const fresh = await app.ctx.quotes.getQuote(quoteId);
+              if (!fresh || state.disposed) return;
+              state.quote.rateUpdate = fresh.rateUpdate === undefined ? null : deepClone(fresh.rateUpdate);
+              scheduleRecalc.cancel();
+              recompute();
+              refreshAll();
+              drawResult(holder);
+            },
+          });
         },
       });
       if (typeof returned === 'function') resultCleanup = returned;

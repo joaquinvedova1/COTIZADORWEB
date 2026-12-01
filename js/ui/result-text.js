@@ -24,6 +24,7 @@ import { DEMO_IDS } from '../domain/demo-data.js';
 import { isQuantityUnit, quantityCeilText, quantityText } from './unit-text.js';
 import { unitTexts, billingUnitOf } from '../domain/billing-units.js';
 import { activationTerms, GUARD_FEE_LABEL } from '../domain/activation-terms.js';
+import { normalizePriceAdjustment, priceAdjustmentApplies, contractMonthsOf } from '../domain/price-adjustment.js';
 
 const EPS = 1e-9;
 
@@ -1233,4 +1234,64 @@ export function shownMarginPct(k, { covered = false, losing = null, marginPct = 
     && isFiniteNumber(real) && real >= k.targetMarginPct - 1e-9 && real - k.targetMarginPct < 1
     && !(Number(guaranteeTopUp) > 0.005);
   return asked ? k.targetMarginPct : real;
+}
+
+// ------------------------------------------------- PDF para el cliente: condiciones
+
+/** Días de validez de la oferta (`quote.offerValidityDays`): entero > 0 o null (vacío = no se imprime). */
+export function offerValidityDaysOf(quote) {
+  const n = Number(quote && quote.offerValidityDays);
+  return quote && quote.offerValidityDays !== null && quote.offerValidityDays !== '' && Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+/**
+ * "Condiciones" de la hoja del cliente (0.25.3, auditoría final A3), SÓLO con datos que la
+ * cotización ya tiene: para qué cantidad o ritmo vale el precio, plazo de pago, ajuste del precio y
+ * validez de la oferta. Nunca costos, margen ni la tarifa mínima. Un dato que falta no se imprime.
+ * @param {object} quote
+ * @param {object} r  computeQuote()
+ * @returns {{ id: string, label: string, text: string }[]}
+ */
+export function clientConditions(quote, r) {
+  const q = quote && typeof quote === 'object' ? quote : {};
+  const out = [];
+  const info = r && r.unitInfo ? r.unitInfo : billingUnitOf(q);
+  const a = (r && r.activity) || {};
+  const k = (r && r.kpis) || {};
+  const days = Number(a.activeDaysPerMonth);
+  const hours = Number(a.hoursPerActiveDay);
+  const daysText = days > 0 ? `${formatNumber(days, { decimals: 2 })} ${Math.abs(days - 1) < EPS ? 'día' : 'días'}` : null;
+  const hoursText = hours > 0 ? `${formatNumber(hours, { decimals: 2 })} h` : null;
+  // 1. Cantidad o ritmo del mes para el que se calculó el precio.
+  let volume = null;
+  if (!isClosedPrice(r)) {
+    if (info.kind === 'month' || info.kind === 'hour' || info.kind === 'day') {
+      if (daysText) volume = `Precio válido para ${daysText} de trabajo por mes${hoursText ? `, de ${hoursText} por día` : ''}.`;
+    } else if (isQuantityUnit(r || q) && isFiniteNumber(k.billableQuantity) && k.billableQuantity > 0) {
+      volume = `Precio válido para ${quantityText(k.billableQuantity, r || q)} por mes.`;
+    }
+  }
+  if (volume) out.push({ id: 'volume', label: 'Cantidad', text: volume });
+  // 2. Plazo de pago (días de cobro de la parte financiera).
+  const f = q.finance && typeof q.finance === 'object' ? q.finance : {};
+  const term = f.paymentTermDays === null || f.paymentTermDays === undefined || f.paymentTermDays === '' ? null : Number(f.paymentTermDays);
+  if (term !== null && Number.isFinite(term) && term >= 0) {
+    out.push({ id: 'payment', label: 'Pago', text: term > 0 ? `Pago a ${formatNumber(term, { decimals: 0 })} días de la fecha de la factura.` : 'Pago contra entrega de la factura.' });
+  }
+  // 3. Ajuste del precio (sólo si la cotización lo eligió y corresponde: más de un mes de contrato).
+  const adj = normalizePriceAdjustment(q.priceAdjustment);
+  if (adj.mode && priceAdjustmentApplies(q)) {
+    const months = contractMonthsOf(q);
+    out.push({
+      id: 'adjustment',
+      label: 'Ajuste',
+      text: adj.mode === 'adjusted'
+        ? 'El precio se ajusta según lo acordado entre las partes.'
+        : `Precio fijo por ${formatNumber(months, { decimals: 0 })} ${Math.abs(months - 1) < EPS ? 'mes' : 'meses'}.`,
+    });
+  }
+  // 4. Validez de la oferta (campo opcional "Validez de la oferta (días)").
+  const validity = offerValidityDaysOf(q);
+  if (validity !== null) out.push({ id: 'validity', label: 'Validez', text: `Esta oferta vale ${formatNumber(validity, { decimals: 0 })} ${validity === 1 ? 'día' : 'días'} desde su fecha.` });
+  return out;
 }

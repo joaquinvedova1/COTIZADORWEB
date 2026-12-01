@@ -360,7 +360,9 @@ export function render(container, ctx) {
       boxed: true,
       summary: () => {
         const d = kit.get('offerDate');
-        return typeof d === 'string' && d ? `Oferta del ${formatDayDate(d)} · moneda ${quoteCurrencyOf(quote)}.` : `Sin fecha de oferta · moneda ${quoteCurrencyOf(quote)}.`;
+        const days = Number(kit.get('offerValidityDays'));
+        const validity = Number.isFinite(days) && days > 0 ? ` · vale ${formatNumber(days, { decimals: 0 })} días` : '';
+        return typeof d === 'string' && d ? `Oferta del ${formatDayDate(d)}${validity} · moneda ${quoteCurrencyOf(quote)}.` : `Sin fecha de oferta${validity} · moneda ${quoteCurrencyOf(quote)}.`;
       },
     },
     h('p', { class: 'qe-note' }, 'Si cambian en Recursos, te avisamos.'),
@@ -373,6 +375,14 @@ export function render(container, ctx) {
         hint: 'La base general de la oferta es el mes de esta fecha. Las bases de cada valor se comparan contra ella.',
         disabled: ctx.readOnly,
         onChange: (v) => ctx.update('offerDate', v),
+      }),
+      // 0.25.3 (auditoría final A3): opcional; sólo se imprime en el PDF para el cliente.
+      kit.num('offerValidityDays', {
+        label: 'Validez de la oferta (días)',
+        rule: 'days',
+        unit: 'días',
+        placeholder: 'Opcional',
+        hint: 'Va en el PDF para el cliente. Vacío = no se imprime.',
       }),
     ),
     kit.region((r) => economicBaseSummary(r.economicBase)),

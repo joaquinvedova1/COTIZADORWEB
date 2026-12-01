@@ -108,7 +108,8 @@ function checkEntityList(list, path, errors, { requireName = null } = {}) {
 }
 
 // PLAN-2026-018: contrato (modalidad + recursos) y adicionales cobrados aparte; opcionales.
-const QUOTE_OBJECT_FIELDS = Object.freeze(['activity', 'pricing', 'finance', 'logistics', 'rules', 'fuel', 'indirect', 'risk', 'billingTaxes', 'contract']);
+// 0.25.3 (auditoría final H2): precio ofrecido al cliente (`offered`), opcional, sin subir SCHEMA_VERSION.
+const QUOTE_OBJECT_FIELDS = Object.freeze(['activity', 'pricing', 'finance', 'logistics', 'rules', 'fuel', 'indirect', 'risk', 'billingTaxes', 'contract', 'offered']);
 // 0.15.0: personal tercerizado (`contractedStaff`), opcional.
 const QUOTE_LIST_FIELDS = Object.freeze(['labor', 'equipment', 'materials', 'otherCosts', 'exchangeRates', 'extras', 'contractedStaff']);
 /** Sub-objetos de cada línea (v3): si están, deben ser objetos. */
@@ -163,6 +164,10 @@ function checkQuoteShape(q, base, errors) {
   // v7 (PLAN-2026-010): rubros de la estructura desglosada.
   if (isPlainObject(q.indirect)) checkObjectList(q.indirect.items, `${base}.indirect.items`, errors);
   if (q.offerDate !== undefined && q.offerDate !== null && typeof q.offerDate !== 'string') errors.push(`${base}.offerDate: debe ser una fecha.`);
+  // 0.25.3 (auditoría final A3): validez de la oferta en días, opcional.
+  if (q.offerValidityDays !== undefined && q.offerValidityDays !== null && !(typeof q.offerValidityDays === 'number' && Number.isFinite(q.offerValidityDays) && q.offerValidityDays >= 0)) {
+    errors.push(`${base}.offerValidityDays: debe ser un número de días.`);
+  }
 }
 
 /** Forma interna de cada cotización y de los valores de cada plantilla. */
