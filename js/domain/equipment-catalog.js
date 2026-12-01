@@ -164,8 +164,13 @@ export function isVehicleFamily(familyId) {
   return VEHICLE_FAMILY_IDS.includes(familyId);
 }
 
-const VEHICLE_WORDS = /\b(camioneta|pick-?up|utilitari[oa]|cami[oó]n|semi|semirremolque|tractor|colectivo|micro|minib[uú]s|combi|furg[oó]n|trafic|auto|veh[ií]culo|chasis|hilux|ranger|amarok|s10|sprinter)/i;
-const WORKING_WORDS = /(gr[uú]a|hidro|vactor|atmosf|desobstr|bomb|generador|compresor|soldad|retro|excavad|cargadora|autoelevador|perfor|wireline|flushby)/i;
+// Palabras ENTERAS (0.25.3, auditoría H3): antes «auto», «combi», «micro» y «semi» se buscaban como
+// comienzo de palabra y «Autoclave», «Combinada», «Microtunelera» o «Semielaborado» pasaban por
+// vehículos (conservaban sus horas andando viejas: 0 h = sin combustible ni mantenimiento). Se
+// aceptan los plurales comunes (camiones, camionetas, autos) y «automóvil».
+// `\b` de JavaScript no reconoce letras con tilde: el cierre es "no sigue una letra ni un número".
+const VEHICLE_WORDS = /\b(camionetas?|pick-?ups?|utilitari[oa]s?|cami[oó]n|camiones|semis?|semirremolques?|tractor|tractores|colectivos?|micros?|minib[uú]s|minibuses|combis?|furg[oó]n|furgones|trafic|autos?|autom[oó]vil(es)?|veh[ií]culos?|chasis|hilux|ranger|amarok|s10|sprinter)(?![a-z0-9áéíóúüñ])/i;
+const WORKING_WORDS = /(gr[uú]a|hidro|vactor|atmosf|desobstr|bomb|generador|compresor|soldad|retro|excavad|cargadora|autoelevador|autoelevable|autoclave|autopropulsad|perfor|wireline|flushby|regador|desmalezador|hormigoner|barredor|fumigador|pulverizador|motoniveladora)/i;
 
 /**
  * ¿El nombre describe un vehículo? (para una línea cargada en blanco, sin
