@@ -12,6 +12,28 @@ Reglas para este archivo:
 
 ## [Unreleased]
 
+## [0.25.3] - 2026-12-01
+
+**Correcciones de la auditoría final antes del lanzamiento** (informes: auditoría financiera y de costos del 2026-11-29). Reglas: docs/CALCULATION_RULES.md §36.4 y §36.7.
+
+### Agregado
+
+- Equipos: dato opcional "Horas que trabaja de verdad por día" (`workingHoursPerDay`), dentro de "Cambiar sus datos sólo en esta cotización". Para un equipo que queda en la obra pero parado parte del día: tenerlo se cobra por las horas asignadas y el combustible, el mantenimiento y los neumáticos por hora sólo por las que trabaja. Vacío = todas las horas asignadas (ningún total guardado cambia). Aviso informativo en el paso Equipos cuando el uso de un equipo supera a su costo de tenerlo.
+- Precio ofrecido: al pasar una cotización a "Enviada" o generar el PDF para el cliente se guarda el precio ofrecido (`quote.offered`). Si después el precio de hoy es otro, el Resultado lo avisa y deja mantener el precio ofrecido o usar el de hoy. Al duplicar no se copia.
+- PDF para el cliente: bloque "Condiciones" con la cantidad para la que vale el precio, el plazo de pago, el ajuste o precio fijo y la validez. Campo opcional "Validez de la oferta (días)" junto a la fecha de la oferta. "Incluye" menciona los viajes.
+- PDF para el cliente: pide confirmación antes de generarlo si el precio está por debajo del costo.
+- PDF interno: leyenda "USO INTERNO · NO ENVIAR AL CLIENTE" en cada hoja; el botón pasa a llamarse "PDF interno (no enviar)".
+
+### Cambiado
+
+- "Horas del mes que la cotización no paga": avisa desde que queda sin cobrar más del 10 % del mes de un recurso propio (antes, sólo por debajo del 50 %). Entre 50 y 90 % es informativo, salvo que lo que queda sin cobrar supere el 5 % del costo. Sin cambio de fórmulas.
+- "Más horas que las del mes del recurso" (equipos): dice de dónde salen las horas del mes, cuánto cobra de más y ofrece "Sólo tiene este trabajo". Si pesa menos del 1 % del costo es informativo y no va arriba del precio.
+
+### Corregido
+
+- Tarifa vigente desactualizada: si los costos cambiaron después de "Actualizar tarifa", el Resultado lo avisa arriba (en rojo si la vigente quedó por debajo de la mínima de hoy) y el listado marca "Tarifa a revisar". El texto del cuadro ya no dice "Cambiaste la cotización".
+- Equipos tomados por vehículos por su nombre: «Autoclave», «Plataforma autoelevable», «Combinada», «Microtunelera» y similares ya no se tratan como vehículo. **Cambia el costo** de esas líneas cargadas sin familia, por tiempo usado, que tenían horas andando distintas de las asignadas (cobraban de menos).
+
 ## [0.25.2] - 2026-11-29
 
 **Avisos de horas que se entienden y carga de equipos más simple** (pedido de Joaco sobre COT-0027 "andamios"). Reglas: docs/CALCULATION_RULES.md §36.6.
