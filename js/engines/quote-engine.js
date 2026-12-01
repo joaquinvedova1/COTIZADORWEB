@@ -424,7 +424,7 @@ export function computeQuote(quoteInput = {}, { settings = {}, listRateOverride 
       if (!(routeKm > 0) || !e.mobilization || e.mobilization.mode !== 'self' || !line || !(line.variablePerActiveDay > 0.005)) return;
       issues.push({
         path: `equipment.${i}.hoursPerActiveDay`,
-        message: `"${e.name || 'Equipo'}": suma ${formatNumber(line.hoursPerActiveDay, { decimals: 2 })} h por día de uso (combustible y mantenimiento por hora) y además el traslado por km. Si esas horas incluyen el viaje, o el vehículo sólo lleva gente y queda estacionado, ${isVehicleEquipmentLine(e) ? 'bajá las "Horas con el motor andando" (0 = sólo viaja).' : 'bajá sus horas en el trabajo para que no incluyan el viaje.'}`,
+        message: `"${e.name || 'Equipo'}": suma ${formatNumber(line.hoursPerActiveDay, { decimals: 2 })} h por día de uso (combustible y mantenimiento por hora) y además el traslado por km. Si esas horas incluyen el viaje, o el vehículo sólo lleva gente y queda estacionado, ${isVehicleEquipmentLine(e) ? 'bajá las "Horas con el motor andando" (0 = sólo viaja).' : 'cargá en su tarjeta las "Horas que trabaja de verdad por día", sin el viaje.'}`,
         severity: 'warning',
       });
     });

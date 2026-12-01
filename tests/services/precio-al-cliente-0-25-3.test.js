@@ -181,6 +181,13 @@ describe('H2 · precio ofrecido (persistencia)', () => {
     assert.equal((await repository.getQuote('q-draft')).offered, undefined);
   });
 
+  test('una cotización que YA estaba enviada antes de existir el registro no recibe el precio de hoy', async () => {
+    const { repository, service } = await localService();
+    const q = await repository.saveQuote({ ...cot0009Quote(), id: 'q-old-sent', status: 'sent' });
+    await service.saveQuote({ ...q, name: 'Sólo cambia el nombre' });
+    assert.equal((await repository.getQuote('q-old-sent')).offered, undefined);
+  });
+
   test('al duplicar NO se copia (la copia es borrador)', async () => {
     const { repository, service } = await localService();
     await repository.saveQuote({ ...cot0009Quote(), id: 'q-dup', status: 'sent', offered: createOfferedRecord({ rate: 1000, at: iso() }), offerValidityDays: 15 });

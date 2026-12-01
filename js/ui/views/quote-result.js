@@ -4303,7 +4303,7 @@ function renderActions(v) {
       if (loss) {
         const ok = await confirmDialog({
           title: '¿Generar el PDF igual?',
-          message: `Este precio está por debajo de tu costo: perdés ${lossText(v, loss.loss)}. ¿Generar el PDF igual?`,
+          message: `Este precio está por debajo de tu costo: perdés ${lossText(v, loss.loss)}.`,
           confirmLabel: 'Generar igual',
           cancelLabel: 'Revisar el precio',
           danger: true,
@@ -4494,6 +4494,9 @@ function offeredBanner(v) {
   if (!cmp || !cmp.differs) return null;
   const o = cmp.offered;
   const offeredUnit = o.unitLabel || v.unitLabel;
+  // Con la tarifa vigente desactualizada (aviso de arriba) "el precio de hoy" todavía no existe: no se
+  // ofrece pasar a ofrecerlo hasta que se actualice la tarifa.
+  const staleRate = Boolean(cur.updated && staleRateCheck(cur.ru, v.k));
   let pc = null;
   if (cmp.sameUnit) {
     try {
@@ -4506,6 +4509,7 @@ function offeredBanner(v) {
   let text;
   if (cmp.todayRate === null) text = 'Hoy la cotización no tiene precio.';
   else if (!cmp.sameUnit) text = `Hoy la cotización cobra por ${v.unitLabel}: ${formatMoney(cmp.todayRate)} por ${v.unitLabel}.`;
+  else if (staleRate) text = `Hoy la tarifa vigente es ${formatMoney(cmp.todayRate)}, calculada con los costos de antes. Actualizá la tarifa para ver el precio de hoy.`;
   else text = `Con los costos de hoy el precio es ${formatMoney(cmp.todayRate)}.`;
   if (losing) text += ` El precio ofrecido está por debajo de tu costo de hoy: perdés ${lossText(v, pc.loss)}.`;
   const canChange = typeof v.onQuoteChange === 'function';
@@ -4522,9 +4526,9 @@ function offeredBanner(v) {
       },
     })
     : null;
-  const useToday = canChange && cmp.todayRate !== null
+  const useToday = canChange && cmp.todayRate !== null && !staleRate
     ? button('Usar el precio de hoy', {
-      variant: 'link',
+      variant: 'secondary',
       size: 'sm',
       attrs: { 'data-action': 'use-today-price', 'data-edit': 'offered' },
       onClick: () => {

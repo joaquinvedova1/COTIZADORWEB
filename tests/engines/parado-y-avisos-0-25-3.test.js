@@ -26,7 +26,7 @@ describe('H3 · vehículo por nombre: palabras enteras', () => {
       .forEach((name) => assert.equal(looksLikeVehicleName(name), true, name));
   });
   test('no son vehículo (antes sí: «auto», «combi», «micro» y «semi» como comienzo de palabra)', () => {
-    ['Autoclave', 'Plataforma autoelevable', 'Hormigonera autopropulsada', 'Combinada', 'Microtunelera', 'Semielaborado', 'Tractor con desmalezadora', 'Camión regador', 'Camión con hidrogrúa', 'Camión atmosférico', 'AUTOELEVADOR', 'Grupo electrógeno', 'Autómata', 'Semillero', '']
+    ['Autoclave', 'Plataforma autoelevable', 'Hormigonera autopropulsada', 'Combinada', 'Microtunelera', 'Semielaborado', 'Camión con hidrogrúa', 'Camión atmosférico', 'AUTOELEVADOR', 'Grupo electrógeno', 'Autómata', 'Semillero', '']
       .forEach((name) => assert.equal(looksLikeVehicleName(name), false, name));
     assert.equal(looksLikeVehicleName(null), false);
   });

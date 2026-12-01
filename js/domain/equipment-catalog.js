@@ -170,7 +170,7 @@ export function isVehicleFamily(familyId) {
 // aceptan los plurales comunes (camiones, camionetas, autos) y «automóvil».
 // `\b` de JavaScript no reconoce letras con tilde: el cierre es "no sigue una letra ni un número".
 const VEHICLE_WORDS = /\b(camionetas?|pick-?ups?|utilitari[oa]s?|cami[oó]n|camiones|semis?|semirremolques?|tractor|tractores|colectivos?|micros?|minib[uú]s|minibuses|combis?|furg[oó]n|furgones|trafic|autos?|autom[oó]vil(es)?|veh[ií]culos?|chasis|hilux|ranger|amarok|s10|sprinter)(?![a-z0-9áéíóúüñ])/i;
-const WORKING_WORDS = /(gr[uú]a|hidro|vactor|atmosf|desobstr|bomb|generador|compresor|soldad|retro|excavad|cargadora|autoelevador|autoelevable|autoclave|autopropulsad|perfor|wireline|flushby|regador|desmalezador|hormigoner|barredor|fumigador|pulverizador|motoniveladora)/i;
+const WORKING_WORDS = /(gr[uú]a|hidro|vactor|atmosf|desobstr|bomb|generador|compresor|soldad|retro|excavad|cargadora|autoelevador|autoelevable|autoclave|autopropulsad|perfor|wireline|flushby)/i;
 
 /**
  * ¿El nombre describe un vehículo? (para una línea cargada en blanco, sin

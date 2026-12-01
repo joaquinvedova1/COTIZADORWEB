@@ -32,7 +32,7 @@ Reglas para este archivo:
 ### Corregido
 
 - Tarifa vigente desactualizada: si los costos cambiaron después de "Actualizar tarifa", el Resultado lo avisa arriba (en rojo si la vigente quedó por debajo de la mínima de hoy) y el listado marca "Tarifa a revisar". El texto del cuadro ya no dice "Cambiaste la cotización".
-- Equipos tomados por vehículos por su nombre: «Autoclave», «Plataforma autoelevable», «Combinada», «Microtunelera» y similares ya no se tratan como vehículo. **Cambia el costo** de esas líneas cargadas sin familia, por tiempo usado, que tenían horas andando distintas de las asignadas (cobraban de menos).
+- Equipos tomados por vehículos por su nombre: «Autoclave», «Plataforma autoelevable», «Combinada», «Microtunelera» y similares ya no se tratan como vehículo. Un camión o un tractor con un implemento («Camión regador») sigue siendo vehículo. **Cambia el costo** de esas líneas cargadas sin familia, por tiempo usado, que tenían horas andando distintas de las asignadas (cobraban de menos).
 
 ## [0.25.2] - 2026-11-29
 

@@ -157,15 +157,17 @@ export function createQuoteService({ repository, clock = () => new Date().toISOS
     /**
      * Guarda la cotización completa (reemplazo).
      * Precio ofrecido (H2, 0.25.3): una copia que no trae `offered` (una pestaña abierta antes de
-     * registrarlo) nunca lo borra; y una cotización "Enviada" sin registro lo recibe con el precio
-     * de hoy (p. ej. al cambiar el estado desde el listado).
+     * registrarlo) nunca lo borra; y una cotización que PASA a "Enviada" sin registro lo recibe con el
+     * precio de hoy (p. ej. al cambiar el estado desde el listado).
      */
     async saveQuote(quote) {
       if (isPlainObject(quote) && !normalizeOffered(quote.offered) && typeof quote.id === 'string') {
         const stored = await repository.getQuote(quote.id);
         const kept = stored ? normalizeOffered(stored.offered) : null;
         if (kept) return repository.saveQuote({ ...quote, offered: kept });
-        if (quote.status === 'sent') {
+        // Sólo al PASAR a "Enviada": una cotización que ya estaba enviada antes de existir el registro
+        // no recibe como ofrecido un precio de hoy que el cliente nunca vio.
+        if (quote.status === 'sent' && (!stored || stored.status !== 'sent')) {
           const summary = safeSummary(quote, await settings());
           const record = summary.error ? null : offeredFrom(quote, clientRateOf(summary));
           if (record) return repository.saveQuote({ ...quote, offered: record });
