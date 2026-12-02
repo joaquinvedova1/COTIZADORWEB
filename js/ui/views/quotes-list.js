@@ -28,6 +28,7 @@ import { completenessTone } from '../../engines/completeness-engine.js';
 import { illustrativeTag, userErrorMessage } from '../layout.js';
 import { templateContents, templateUnitLabel } from './services.js';
 import { openRateUpdateDialog, ratePeriodNode } from '../rate-update-ui.js';
+import { staleRateCheck } from '../../engines/rate-update-engine.js';
 import { companySetupCard } from '../company-defaults.js';
 
 export { completenessTone };
@@ -142,6 +143,20 @@ function moreIcon() {
   );
 }
 
+/**
+ * "Tarifa a revisar" (H1, 0.25.3): la tarifa vigente de "Actualizar tarifa" se calculó con costos
+ * que la cotización ya no tiene. En rojo si quedó por debajo de la tarifa mínima de hoy.
+ */
+export function staleRateBadge(summary) {
+  const check = summary && !summaryFailed(summary) ? staleRateCheck(summary.rateUpdate, summary) : null;
+  if (!check) return null;
+  return badge('Tarifa a revisar', check.belowFloor ? 'red' : 'orange', {
+    title: check.belowFloor
+      ? 'Los costos cambiaron desde que actualizaste la tarifa y la vigente quedó por debajo de la tarifa mínima de hoy. Abrila para revisarla.'
+      : 'Los costos cambiaron desde que actualizaste la tarifa: la vigente se calculó con los de antes. Abrila para revisarla.',
+  });
+}
+
 /** Tarifa de lista (la sugerida o la que ofrecés) con su unidad ("$ 2.259.000 /día") o "Sin tarifa". */
 export function quoteRateNode(quote, summary) {
   if (summaryFailed(summary)) return muted();
@@ -153,6 +168,7 @@ export function quoteRateNode(quote, summary) {
       { class: 'rate-cell', title: `Actualizada a ${formatPeriod(ru.period)} (base ${formatPeriod(ru.basePeriod)}: ${formatMoney(ru.baseRate)})` },
       h('span', { class: 'nowrap' }, formatMoney(ru.rate), h('span', { class: 'unit-suffix' }, ` /${quoteUnitShort(quote)}`)),
       h('span', { class: 'cell-sub nowrap' }, `act. ${formatPeriod(ru.period)}`),
+      staleRateBadge(summary),
     );
   }
   return isFiniteNumber(summary.commercialListRate)
@@ -196,6 +212,7 @@ export function rateColumns({ onUpdate, href = ({ quote, summary }) => quoteDeta
           { class: 'rate-cell' },
           h('span', { class: 'nowrap' }, formatMoney(rate)),
           ru && ru.updated ? h('span', { class: 'cell-sub nowrap', title: `Aumento acumulado desde ${formatPeriod(ru.basePeriod)}` }, `${ru.totalPct >= 0 ? '+' : ''}${formatPercent(ru.totalPct)}`) : null,
+          staleRateBadge(summary),
         );
       },
     },

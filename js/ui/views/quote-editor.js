@@ -59,7 +59,10 @@ import { breakEvenZeroText, unreliableText, closedJobsPerMonth, perBilledUnitAmo
 import { stepOfPath, fieldFromHash, fieldHref } from '../field-links.js';
 import { defaultVolumeTiers, illustrativeInfo, createMobilization, createExternalTerms, withoutSeparateCharges } from '../../domain/quote-factory.js';
 import { emptyBillingTaxes } from '../../domain/billing-taxes.js';
-import { computeQuote } from '../../engines/quote-engine.js';
+import { computeQuote, rateUpdateOf } from '../../engines/quote-engine.js';
+import { clientRateOf } from '../../services/quote-service.js';
+import { normalizeOffered } from '../../domain/offered-price.js';
+import { openRateUpdateDialog } from '../rate-update-ui.js';
 import { completenessTone } from '../../engines/completeness-engine.js';
 import { getPath, setPath, deepClone, isPlainObject } from '../../core/object.js';
 import { formatMoney, formatMoneyCeil, formatMoneyCompact, formatPercent, formatDays, formatNumber, EMPTY } from '../../core/format.js';
@@ -1758,7 +1761,7 @@ function chargeLoaded(quote) {
 
 /** Avisos informativos (completeness.notices) que también se muestran en su paso. */
 // 0.25.0 (PR 8): suman los avisos de combustible del cliente (P-20) y de horas sobre las normales (P-22).
-const STEP_NOTICE_IDS = new Set(['idle_capacity', 'over_capacity', 'fixed_costs_absorbed', 'labor_fractional_headcount', 'closed_single_trip', 'guarantee_above_estimate', 'no_fuel_travels', 'client_fuel_external_not_summed', 'overtime_hours_over_month']);
+const STEP_NOTICE_IDS = new Set(['idle_capacity', 'over_capacity', 'fixed_costs_absorbed', 'labor_fractional_headcount', 'closed_single_trip', 'guarantee_above_estimate', 'no_fuel_travels', 'client_fuel_external_not_summed', 'overtime_hours_over_month', 'equipment_working_hours']);
 
 /** Índices de los externos (equipment) con "¿Recuperás ese IVA?" sin definir. */
 export function undefinedVatRecoveryRows(quote) {
@@ -1805,8 +1808,10 @@ function buildStepNotices(stepId, { getQuote = () => null, onReveal = null, onFo
    * como costo fijo. No escribe horas ni montos. Se deshace destildando la casilla de su tarjeta.
    */
   const fullMonthActions = (n) => {
-    if (n.id !== 'idle_capacity' || typeof onChargeFullMonth !== 'function' || !Array.isArray(n.rows)) return [];
-    return n.rows.filter((row) => row.list === stepId).map((row) => goButton(`"${row.name}" sólo tiene este trabajo: cobrar su mes completo acá`, () => onChargeFullMonth(row)));
+    if ((n.id !== 'idle_capacity' && n.id !== 'over_capacity') || typeof onChargeFullMonth !== 'function' || !Array.isArray(n.rows)) return [];
+    // 0.25.3 (M1): un equipo con horas de más también puede quedar en este trabajo todo el mes.
+    const rows = n.id === 'over_capacity' ? n.rows.filter((row) => row.list === 'equipment' && !row.fullMonth) : n.rows;
+    return rows.filter((row) => row.list === stepId).map((row) => goButton(`"${row.name}" sólo tiene este trabajo: cobrar su mes completo acá`, () => onChargeFullMonth(row)));
   };
   /**
    * Externos guardados con "¿Recuperás ese IVA?" sin definir (0.24.0, P-11, decisión D6): un botón
@@ -1861,7 +1866,7 @@ function buildStepNotices(stepId, { getQuote = () => null, onReveal = null, onFo
           'li',
           { class: ['qe-notice', n.severity === 'warning' ? 'is-orange' : 'is-info'] },
           h('span', { class: ['dot', n.severity === 'warning' ? 'dot-orange' : 'dot-blue'], 'aria-hidden': 'true' }),
-          h('span', {}, h('strong', {}, `${n.label}: `), n.message, ' ', ...(fullMonthActions(n).length ? fullMonthActions(n).flatMap((b) => [b, ' ']) : [offeredRateAction(n) || actionFor(n, quote)])),
+          h('span', {}, h('strong', {}, `${n.label}: `), n.message, ' ', ...(fullMonthActions(n).length ? [...fullMonthActions(n).flatMap((b) => [b, ' ']), n.id === 'over_capacity' ? actionFor(n, quote) : null] : [offeredRateAction(n) || actionFor(n, quote)])),
         )),
       );
     },
@@ -2179,8 +2184,29 @@ function createEditor(root, app, { quote, settings, resources, stepId, restoredD
       logger.warn('Ruta de campo inválida', { path: String(path) });
       return;
     }
+    // H2 (0.25.3): al pasarla a "Enviada" queda registrado el precio que se le ofreció al cliente.
+    if (path === 'status' && value === 'sent' && !normalizeOffered(state.quote.offered)) recordOffered();
     markDirty();
     scheduleRecalc();
+  }
+
+  /** Precio que hoy va en el PDF del cliente (la tarifa vigente o la comercial), o null. */
+  function clientRateNow() {
+    try {
+      const r = state.result || computeQuote(state.quote, { settings: state.settings });
+      return clientRateOf({ ...r.kpis, rateUpdate: rateUpdateOf(state.quote, r) });
+    } catch (error) {
+      logger.warn('No se pudo calcular el precio para el cliente', { message: error && error.message });
+      return null;
+    }
+  }
+
+  /** Guarda en la cotización (en memoria; se sube con el guardado de siempre) el precio ofrecido. */
+  function recordOffered() {
+    const quotes = app.ctx && app.ctx.quotes;
+    if (!quotes || typeof quotes.offeredRecord !== 'function') return;
+    const record = quotes.offeredRecord(state.quote, clientRateNow());
+    if (record) state.quote.offered = record;
   }
 
   /** Cambio estructural: aplica fn(quote) y vuelve a dibujar el paso. */
@@ -2647,7 +2673,7 @@ function createEditor(root, app, { quote, settings, resources, stepId, restoredD
    */
   function templateDefaults(name) {
     const copy = withoutSeparateCharges(deepClone(state.quote));
-    ['id', 'organizationId', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'code', 'status', 'client', 'illustrative', 'templateId'].forEach((key) => {
+    ['id', 'organizationId', 'createdAt', 'updatedAt', 'createdBy', 'updatedBy', 'code', 'status', 'client', 'illustrative', 'templateId', 'offered'].forEach((key) => {
       delete copy[key];
     });
     copy.name = name;
@@ -2816,6 +2842,33 @@ function createEditor(root, app, { quote, settings, resources, stepId, restoredD
           recompute();
           refreshAll();
           drawResult(holder);
+        },
+        // H1 (0.25.3): "Actualizar tarifa" desde el aviso del Resultado. Se guarda antes (el cuadro
+        // lee la cotización guardada) y después se trae sólo la tarifa actualizada.
+        onOpenRateUpdate: readOnly ? null : async () => {
+          await save();
+          if (state.disposed) return;
+          let summary = null;
+          try {
+            summary = { ...state.result.kpis, rateUpdate: rateUpdateOf(state.quote, state.result) };
+          } catch (error) {
+            logger.warn('No se pudo calcular la tarifa vigente', { message: error && error.message });
+            return;
+          }
+          openRateUpdateDialog({
+            app,
+            quote: deepClone(state.quote),
+            summary,
+            onSaved: async () => {
+              const fresh = await app.ctx.quotes.getQuote(quoteId);
+              if (!fresh || state.disposed) return;
+              state.quote.rateUpdate = fresh.rateUpdate === undefined ? null : deepClone(fresh.rateUpdate);
+              scheduleRecalc.cancel();
+              recompute();
+              refreshAll();
+              drawResult(holder);
+            },
+          });
         },
       });
       if (typeof returned === 'function') resultCleanup = returned;

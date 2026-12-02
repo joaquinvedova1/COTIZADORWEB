@@ -25,7 +25,7 @@ import { findBreakEvenDays, findLossWindows, traceBreakEven } from './break-even
 import { buildRateUtilizationMatrix, matrixDays } from './utilization-engine.js';
 import { classifyDiscount, normalizeRules, tierLabel, continuityApplies, unitHasDayTiers } from './commercial-rules-engine.js';
 import { isValidMarginPct, isValidMarginAndTaxes, suggestedRateRound, effectiveRoundingStep, markupWithTaxesPct, profitOnCostPct, readMarginInput } from './pricing-engine.js';
-import { evaluateCompleteness, activationRoundingNotice, fixedCostsAbsorbedNotice, capacityNotices, capacityRows, monthHoursDriftNotice, COMPLETENESS_RISK_THRESHOLD } from './completeness-engine.js';
+import { evaluateCompleteness, activationRoundingNotice, fixedCostsAbsorbedNotice, capacityNotices, capacityRows, monthHoursDriftNotice, equipmentWorkingHoursNotice, COMPLETENESS_RISK_THRESHOLD } from './completeness-engine.js';
 import { activationTerms } from '../domain/activation-terms.js';
 import { routeTrips } from './transport-engine.js';
 import { traceBillingTaxes } from './billing-taxes-engine.js';
@@ -424,7 +424,16 @@ export function computeQuote(quoteInput = {}, { settings = {}, listRateOverride 
       if (!(routeKm > 0) || !e.mobilization || e.mobilization.mode !== 'self' || !line || !(line.variablePerActiveDay > 0.005)) return;
       issues.push({
         path: `equipment.${i}.hoursPerActiveDay`,
-        message: `"${e.name || 'Equipo'}": suma ${formatNumber(line.hoursPerActiveDay, { decimals: 2 })} h por día de uso (combustible y mantenimiento por hora) y además el traslado por km. Si esas horas incluyen el viaje, o el vehículo sólo lleva gente y queda estacionado, ${isVehicleEquipmentLine(e) ? 'bajá las "Horas con el motor andando" (0 = sólo viaja).' : 'bajá sus horas en el trabajo para que no incluyan el viaje.'}`,
+        message: `"${e.name || 'Equipo'}": suma ${formatNumber(line.hoursPerActiveDay, { decimals: 2 })} h por día de uso (combustible y mantenimiento por hora) y además el traslado por km. Si esas horas incluyen el viaje, o el vehículo sólo lleva gente y queda estacionado, ${isVehicleEquipmentLine(e) ? 'bajá las "Horas con el motor andando" (0 = sólo viaja).' : 'cargá en su tarjeta las "Horas que trabaja de verdad por día", sin el viaje.'}`,
+        severity: 'warning',
+      });
+    });
+    // 0.25.3 (§36.7): más horas que trabaja de verdad que las asignadas: se cuentan las asignadas.
+    model.equipment.forEach((line, i) => {
+      if (!line || !line.working || !line.working.capped) return;
+      issues.push({
+        path: `equipment.${i}.workingHoursPerDay`,
+        message: `"${line.name || 'Equipo'}": cargaste ${formatNumber(line.working.entered, { decimals: 2 })} h que trabaja por día y tiene ${formatNumber(line.working.assignedHoursPerDay, { decimals: 2 })} h asignadas: se cuentan ${formatNumber(line.working.hoursPerDay, { decimals: 2 })} h. Si trabaja más, subí sus horas asignadas.`,
         severity: 'warning',
       });
     });
@@ -609,7 +618,10 @@ export function computeQuote(quoteInput = {}, { settings = {}, listRateOverride 
   // Horas del mes de los recursos propios que esta cotización no paga (0.23.0): sólo avisa.
   // 0.25.2: un puesto que ya tiene "Más horas que las normales del mes" no se repite en el de capacidad.
   const overtimeLabor = new Set(completeness.notices.filter((n) => n && n.id === 'overtime_hours_over_month').flatMap((n) => (n.targets || []).map((t) => t.index)));
-  completeness.notices.unshift(...capacityNotices(quote, model, D, { skipLabor: overtimeLabor }));
+  completeness.notices.unshift(...capacityNotices(quote, model, D, { skipLabor: overtimeLabor, totalCost: costAt.total }));
+  // Equipo en la obra pero parado parte del día (0.25.3, A2): sólo avisa.
+  const workingHours = equipmentWorkingHoursNotice(quote, model, D);
+  if (workingHours) completeness.notices.push(workingHours);
   // Cobro por mes: horas del recurso que quedaron distintas de las del servicio (0.25.1, ECO-01): sólo avisa.
   const drift = monthHoursDriftNotice(quote, model);
   if (drift) completeness.notices.unshift(drift);
@@ -1108,6 +1120,33 @@ export function rateUpdateOf(quote, result) {
     structureFollows: structureFollowsDirect(q.indirect),
     otherRevenue: result && result.ratesAtEstimate ? result.ratesAtEstimate.otherRevenue : 0,
   });
+}
+
+/**
+ * ¿Qué pasa si se le cobra al cliente `listRate` (de lista, antes de descuentos) con los costos de
+ * HOY? (0.25.3, auditoría final H1, H2 y A3). Sirve para un precio que no sale del cálculo de hoy:
+ * la tarifa vigente de "Actualizar tarifa" calculada sobre costos viejos, o el precio que se le
+ * ofreció al cliente. Misma regla que `kpis.belowFloor`: por debajo de la tarifa mínima y con
+ * resultado del mes negativo. La pérdida es la del mes con la actividad estimada (el motor de
+ * siempre: costo, impuestos sobre lo facturado y costo financiero del IVA).
+ * @param {object} result  computeQuote()
+ * @param {number} listRate
+ * @returns {null | { listRate, floorListRate, profit, belowFloor, loss, billableUnits }}
+ */
+export function priceCheckAt(result, listRate) {
+  if (!result || !result.ctx || !result.kpis || !isFiniteNumber(listRate) || listRate <= 0) return null;
+  const k = result.kpis;
+  const e = evaluateAt(result.ctx, k.activeDays, listRate);
+  const floor = isFiniteNumber(k.floorListRate) ? k.floorListRate : null;
+  const belowFloor = floor !== null && listRate < floor - 1e-6 && e.profit < -1e-6;
+  return {
+    listRate,
+    floorListRate: floor,
+    profit: e.profit,
+    belowFloor,
+    loss: belowFloor ? -e.profit : 0,
+    billableUnits: e.revenue.billableUnits,
+  };
 }
 
 /** % de Mano de obra propuesto por las paritarias para una cotización (ver proposeLaborRaisePct). */

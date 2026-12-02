@@ -108,12 +108,17 @@ test('relevos: 1 puesto con 2 personas tiene el mes de las dos (sin exceso falso
   near(laborCost(computeQuote(quote(2, { labor: [tech({ peoplePerPosition: 2, fullMonth: true })] }))), 6400000);
 });
 
-test('bordes de utilización: 0 %, < 50 %, 50 %, 99 %, 100 % y más', () => {
+test('bordes de utilización: 0 %, < 50 %, 50 %, 90 %, 99 %, 100 % y más', () => {
   const at = (hoursMonth) => ids(quote(hoursMonth / 8));
+  const idleAt = (hoursMonth) => notices(quote(hoursMonth / 8)).find((n) => n.id === 'idle_capacity');
   assert.deepEqual(at(0).filter((x) => /capacity/.test(x)), []);
   assert.ok(at(16).includes('idle_capacity'));
   assert.ok(at(79.2).includes('idle_capacity'));
-  assert.ok(!at(80).includes('idle_capacity'));
+  // 0.25.3 (A1): avisa hasta el 90 % cubierto. Acá el técnico es casi todo el costo: lo sin cobrar
+  // supera el 5 % del costo total y el aviso sigue siendo para revisar.
+  assert.equal(idleAt(80).severity, 'warning');
+  assert.equal(idleAt(143.2).severity, 'warning');
+  assert.ok(!at(144).includes('idle_capacity'));
   assert.deepEqual(at(158.4).filter((x) => /capacity/.test(x)), []);
   assert.deepEqual(at(160).filter((x) => /capacity/.test(x)), []);
   assert.ok(at(240).includes('overtime_hours_over_month'));

@@ -260,7 +260,8 @@ function equipmentTrace(result, index, source) {
       { label: 'Valor residual', value: o.residual, format: 'money' },
       { label: 'Vida útil (años)', value: o.lifeYears, format: 'number' },
       { label: 'Cantidad', value: line.quantity, format: 'number' },
-      { label: line.timeBasis ? 'Horas de uso efectivo por día' : 'Horas de uso por día de trabajo', value: line.hoursPerActiveDay, format: 'hours' },
+      { label: line.working ? 'Horas que trabaja de verdad por día (combustible y mantenimiento)' : line.timeBasis ? 'Horas de uso efectivo por día' : 'Horas de uso por día de trabajo', value: line.hoursPerActiveDay, format: 'hours' },
+      line.working ? { label: 'Horas asignadas por día (tenerlo)', value: line.working.assignedHoursPerDay, format: 'hours' } : null,
       { label: 'Días de trabajo por mes', value: result.activity.activeDaysPerMonth, format: 'days' },
       op.fuelNotApplicable ? { label: 'Combustible', value: 'No usa combustible', format: 'text' } : { label: 'Precio combustible (si lo pagamos)', value: op.fuelPricePerLiter, format: 'rate' },
       op.fuelNotApplicable ? null : { label: 'Consumo', value: op.fuelLitersPerHour, format: 'number', unit: 'L/h' },
@@ -289,7 +290,7 @@ function equipmentTrace(result, index, source) {
         ]
         : [{ label: 'Posesión mensual × cantidad', value: line.fixedMonthly, format: 'money' }]),
       { label: 'Operación por hora (por unidad)', value: op.totalPerHour, format: 'money' },
-      { label: 'Operación por día de trabajo × cantidad', value: line.variablePerActiveDay, format: 'money' },
+      { label: line.working ? `Operación por día de trabajo × cantidad (sólo las ${formatNumber(line.working.hoursPerDay, { decimals: 2 })} h que trabaja de verdad)` : 'Operación por día de trabajo × cantidad', value: line.variablePerActiveDay, format: 'money' },
     ],
     result: line.timeBasis && line.time
       ? timeEquipmentTraceResult(result, line)
@@ -302,6 +303,10 @@ function equipmentTrace(result, index, source) {
         ? (line.timeBasis && line.time && line.time.ownHours ? 'Horas de uso efectivo vacías: se usan las horas asignadas.' : 'Horas de uso vacías: se usan las horas por día de trabajo de la cotización.')
         : null,
       hoursCapNote(source),
+      // 0.25.3 (§36.7): equipo que queda parado parte del día.
+      line.working
+        ? `Queda parado parte del día: tenerlo se cobra por las ${formatNumber(line.working.assignedHoursPerDay, { decimals: 2 })} h asignadas; combustible, mantenimiento y neumáticos por hora, sólo por las ${formatNumber(line.working.hoursPerDay, { decimals: 2 })} h que trabaja de verdad.${line.working.capped ? ` Cargaste ${formatNumber(line.working.entered, { decimals: 2 })} h: más que las asignadas no se cuenta.` : ''}`
+        : null,
     ],
   });
 }
@@ -417,6 +422,10 @@ function externalTrace(result, index, source, impact = null) {
       rounding.economic > 0.005 ? `${T.Each} se cuenta ${T.whole}: incluye ${formatMoney(rounding.economic)} de efecto del redondeo (${formatNumber(result.activationRounding.costed, { decimals: 0 })} ${T.many} ${T.g('costeadas', 'costeados')} en lugar de ${formatNumber(result.activationRounding.estimated, { decimals: 2 })} promedio).` : null,
       sf && sf.own ? 'Este proveedor tiene su propio plazo de pago: sólo cambia el capital de trabajo y el costo financiero; el costo del externo no cambia.' : null,
       hoursCapNote(source),
+      // 0.25.3 (§36.7): equipo que queda parado parte del día.
+      line.working
+        ? `Queda parado parte del día: tenerlo se cobra por las ${formatNumber(line.working.assignedHoursPerDay, { decimals: 2 })} h asignadas; combustible, mantenimiento y neumáticos por hora, sólo por las ${formatNumber(line.working.hoursPerDay, { decimals: 2 })} h que trabaja de verdad.${line.working.capped ? ` Cargaste ${formatNumber(line.working.entered, { decimals: 2 })} h: más que las asignadas no se cuenta.` : ''}`
+        : null,
     ],
   });
 }
@@ -890,6 +899,18 @@ export function render(container, ctx) {
       placeholder: billablePlaceholder(i),
       hint: `${EQUIPMENT_BILLABLE_HOURS_HINT} Vacío = un mes completo de trabajo.`,
     });
+    // 0.25.3 (auditoría A2, CALCULATION_RULES §36.7): un equipo que queda parado parte del día (un
+    // grupo electrógeno en espera). Opcional y plegado: no es la pregunta principal (Joaco pidió sacar
+    // "Horas con el motor andando"). Sólo si el equipo cobra algo por hora de uso, o si ya tiene el dato.
+    const usesPerHour = (e) => (e.fuelNotApplicable !== true && nonNegative(e.fuelLitersPerHour) > 0) || maintenanceOf(e).perHour > 0 || tiresOf(e).perHour > 0;
+    const offersWorkingHours = timeBasis && !vehicle && (usesPerHour(line) || !blankHours(line.workingHoursPerDay));
+    const workingHoursField = () => kit.num(`${p}.workingHoursPerDay`, {
+      label: '¿Queda parado parte del día? Horas que trabaja de verdad por día',
+      rule: 'hoursPerDay',
+      unit: 'h/día',
+      placeholder: 'Todas las asignadas',
+      hint: 'Vacío = trabaja todas las horas asignadas. El combustible y el mantenimiento se cobran sólo por estas horas.',
+    });
     // Nombre: un equipo en blanco que resulta ser un vehículo arranca con 0 h en la locación.
     const nameField = () => {
       const el = kit.text(`${p}.name`, { label: 'Nombre', maxLength: 120, placeholder: 'Ej.: Camioneta 4x4' });
@@ -937,7 +958,7 @@ export function render(container, ctx) {
           if (!l) return '';
           const units = `${formatNumber(l.quantity, { decimals: 2 })} ${plural(l.quantity, 'unidad', 'unidades')}`;
           // 0.18.0: por tiempo usado, lo que define el costo de tenerlo son sus horas en el trabajo.
-          if (l.timeBasis && l.time) return `${Math.abs(l.quantity - 1) < 1e-9 ? '' : `${units} · `}${pu(r) ? `${formatNumber(l.time.hoursPerDay / pu(r).f, { decimals: 2 })} h asignado por ${pu(r).one}` : `${formatNumber(l.time.hoursPerDay, { decimals: 2 })} h asignado por día`}`;
+          if (l.timeBasis && l.time) return `${Math.abs(l.quantity - 1) < 1e-9 ? '' : `${units} · `}${pu(r) ? `${formatNumber(l.time.hoursPerDay / pu(r).f, { decimals: 2 })} h asignado por ${pu(r).one}` : `${formatNumber(l.time.hoursPerDay, { decimals: 2 })} h asignado por día`}${l.working ? ` · trabaja ${formatNumber(l.working.hoursPerDay, { decimals: 2 })} h` : ''}`;
           if (vehicle) return l.hoursPerActiveDay > 0 ? `${units} · ${formatNumber(l.hoursPerActiveDay, { decimals: 2 })} h por día trabajando en la locación` : `${units} · vehículo (sólo viaja)`;
           return `${units} · ${formatNumber(l.hoursPerActiveDay, { decimals: 2 })} h de uso por día de trabajo`;
         }),
@@ -997,7 +1018,9 @@ export function render(container, ctx) {
                 if (!(l.hoursPerActiveDay > 0)) return `${own}. El combustible y el desgaste van por km, en «¿Cómo llega?».`;
                 return equipmentFullHourRate(l) !== null
                   ? `${own} + ${formatMoney(l.operation.totalPerHour)} de usarlo (combustible, mantenimiento y neumáticos por hora). El traslado va aparte, en «¿Cómo llega?».`
-                  : `${own}. Aparte, cada hora con el motor andando suma ${formatMoney(l.operation.totalPerHour)} (combustible, mantenimiento y neumáticos).`;
+                  : l.working
+                    ? `${own}. Aparte, cada una de las ${formatNumber(l.working.hoursPerDay, { decimals: 2 })} h que trabaja de verdad suma ${formatMoney(l.operation.totalPerHour)} (combustible, mantenimiento y neumáticos).`
+                    : `${own}. Aparte, cada hora con el motor andando suma ${formatMoney(l.operation.totalPerHour)} (combustible, mantenimiento y neumáticos).`;
               },
             }),
           ))
@@ -1043,9 +1066,12 @@ export function render(container, ctx) {
         {
           key: `equipment:${line.id || i}`,
           title: fromResource ? 'Cambiar sus datos sólo en esta cotización (opcional)' : 'Más detalle (opcional)',
+          // Con las horas que trabaja de verdad cargadas, abierto: el dato se ve.
+          defaultOpen: offersWorkingHours && !blankHours(line.workingHoursPerDay),
           summary: () => {
             const e = quote.equipment[i] || {};
             const parts = [
+              offersWorkingHours && !blankHours(e.workingHoursPerDay) ? `trabaja ${formatNumber(nonNegative(e.workingHoursPerDay), { decimals: 2 })} h de verdad por día` : null,
               fromResource ? `vale ${moneyText(e.replacementValue) || '$ 0'} · ${formatNumber(Number(e.usefulLifeYears) || 0, { decimals: 1 })} años de vida útil` : null,
               `residual ${moneyText(e.residualValue) || '$ 0'}`,
               hasNumber(e.otherAnnual) && Number(e.otherAnnual) > 0 ? `otros ${moneyText(e.otherAnnual)}/año` : null,
@@ -1063,6 +1089,7 @@ export function render(container, ctx) {
         // 0.25.2 (Joaco, 2026-11-29): sin "Valor hora" acá. Las horas por mes son un dato de Recursos
         // (a la vista sólo si el trabajo le pide más horas que las de su mes) y, fuera de un vehículo,
         // no hay "horas con el motor andando": cada hora asignada lleva el valor hora completo.
+        offersWorkingHours ? formGrid(3, workingHoursField()) : null,
         fromResource
           ? h('p', { class: 'qe-note' }, 'Estos datos se cargan una sola vez en ', h('a', { href: '#/recursos' }, 'Recursos'), '. Si los cambiás acá, cambian sólo en esta cotización.')
           : null,

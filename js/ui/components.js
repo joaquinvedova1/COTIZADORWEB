@@ -648,18 +648,21 @@ export function openDialog({ title, content, actions = [], wide = false, classNa
 }
 
 /** Confirmación. Devuelve Promise<boolean>. */
-export function confirmDialog({ title, message, confirmLabel = 'Confirmar', cancelLabel = 'Cancelar', danger = false, details = null }) {
+export function confirmDialog({ title, message, confirmLabel = 'Confirmar', cancelLabel = 'Cancelar', danger = false, details = null, focusCancel = false }) {
   return new Promise((resolve) => {
     let result = false;
-    const { close } = openDialog({
+    const cancelBtn = button(cancelLabel, { variant: 'secondary', onClick: () => close() });
+    const { close, dialog } = openDialog({
       title,
       content: h('div', {}, h('p', {}, message), details),
       actions: [
-        button(cancelLabel, { variant: 'secondary', onClick: () => close() }),
+        cancelBtn,
         button(confirmLabel, { variant: danger ? 'danger' : 'primary', onClick: () => { result = true; close(); } }),
       ],
       onClose: () => resolve(result),
     });
+    // Con una acción riesgosa (p. ej. mandar un precio que pierde plata) el foco arranca en "Cancelar".
+    if (focusCancel && dialog && dialog.open && typeof cancelBtn.focus === 'function') cancelBtn.focus();
   });
 }
 

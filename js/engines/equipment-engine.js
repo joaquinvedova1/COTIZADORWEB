@@ -226,6 +226,19 @@ export function assignedEquipmentHours(line = {}, serviceHoursPerDay = 0) {
 }
 
 /**
+ * Horas por día que un equipo trabaja de verdad (`workingHoursPerDay`, 0.25.3): el número cargado
+ * (0 vale: sólo está en la obra) o null si está vacío, no es un número o es negativo (la
+ * validación lo marca). Como mucho 24, como las demás horas por día.
+ */
+export function workingHoursOf(line = {}) {
+  const raw = line && typeof line === 'object' ? line.workingHoursPerDay : null;
+  if (raw === null || raw === undefined || raw === '' || typeof raw === 'boolean') return null;
+  const v = Number(raw);
+  if (!Number.isFinite(v) || v < 0) return null;
+  return Math.min(v, MAX_EQUIPMENT_HOURS_PER_DAY);
+}
+
+/**
  * Línea de equipo dentro de una cotización.
  * Posesión → fijo mensual (× % asignado si se comparte, PLAN-2026-012);
  * operación → variable por día de trabajo según el uso (no se reduce).
@@ -241,8 +254,18 @@ export function computeEquipmentLine(line = {}, { fuelPricePerLiter = 0, fuelPai
   // el motor andando": cada hora asignada lleva su valor hora completo (tenerlo + usarlo). Un 0 que
   // quedó guardado dejaba el mantenimiento y el combustible por hora afuera sin que se viera.
   // Un vehículo lo conserva (0 = sólo viaja; su consumo y desgaste van por km en «¿Cómo llega?»).
-  const runningInput = timeBasis && !isVehicleEquipmentLine(line) ? null : line.hoursPerActiveDay;
-  const hoursPerActiveDay = equipmentHoursPerDay(runningInput, assignedHours > 0 ? assignedHours : defaultHoursPerActiveDay);
+  const vehicleLine = isVehicleEquipmentLine(line);
+  const runningInput = timeBasis && !vehicleLine ? null : line.hoursPerActiveDay;
+  // Horas de uso sin el dato de abajo: las asignadas (o las del día de trabajo).
+  const usableHours = equipmentHoursPerDay(runningInput, assignedHours > 0 ? assignedHours : defaultHoursPerActiveDay);
+  // 0.25.3 (auditoría A2, CALCULATION_RULES §36.7): "¿Queda parado parte del día?". Un equipo que no
+  // es vehículo, por tiempo usado, puede decir cuántas de sus horas asignadas trabaja de verdad
+  // (`workingHoursPerDay`). Tenerlo sigue por las horas asignadas; usarlo (combustible,
+  // mantenimiento y neumáticos por hora), por esas horas. Vacío = todas las asignadas (0.25.2).
+  const workingInput = timeBasis && !vehicleLine ? workingHoursOf(line) : null;
+  const workingCapped = workingInput !== null && workingInput > usableHours + 1e-9;
+  const hoursPerActiveDay = workingInput === null ? usableHours : Math.min(workingInput, usableHours);
+  const working = workingInput === null ? null : { hoursPerDay: hoursPerActiveDay, assignedHoursPerDay: usableHours, entered: workingInput, capped: workingCapped };
   const ownership = computeOwnership(line);
   const operation = computeOperation(line, { fuelPricePerLiter, fuelPaidByUs });
   // Equipo compartido (PLAN-2026-012): esta cotización carga el % EXPLÍCITO de
@@ -257,7 +280,7 @@ export function computeEquipmentLine(line = {}, { fuelPricePerLiter = 0, fuelPai
   // mes ÷ horas facturables). Sin horas propias (0.18.0) es el día de trabajo entero, aunque el motor ande menos.
   if (timeBasis && !fullMonth) {
     const billableHours = billableHoursOf(line, defaultBillableHours);
-    const dayHours = Math.min(nonNegative(defaultHoursPerActiveDay) > 0 ? nonNegative(defaultHoursPerActiveDay) : hoursPerActiveDay, MAX_EQUIPMENT_HOURS_PER_DAY);
+    const dayHours = Math.min(nonNegative(defaultHoursPerActiveDay) > 0 ? nonNegative(defaultHoursPerActiveDay) : usableHours, MAX_EQUIPMENT_HOURS_PER_DAY);
     // Con horas propias en el trabajo: esas (o las de uso, si son más), hasta el día de trabajo.
     const occupiedHours = assignedHours > 0 ? Math.min(Math.max(assignedHours, hoursPerActiveDay), dayHours) : dayHours;
     const hourly = safeDivide(ownership.totalMonthly, billableHours, 0);
@@ -276,6 +299,8 @@ export function computeEquipmentLine(line = {}, { fuelPricePerLiter = 0, fuelPai
       shareMissing: false,
       timeBasis: true,
       time: { billableHoursPerMonth: billableHours, ownBillableHours: nonNegative(line.billableHoursPerMonth) > 0, hourlyCost: hourly, hoursPerDay: occupiedHours, ownHours: assignedHours > 0, perActiveDay: ownershipPerActiveDay },
+      // Sólo con el dato cargado (las líneas sin él conservan las mismas claves de siempre).
+      ...(working ? { working } : {}),
       fullFixedMonthly,
       unassignedFixedMonthly: 0,
       fixedMonthly: 0,
@@ -302,8 +327,9 @@ export function computeEquipmentLine(line = {}, { fuelPricePerLiter = 0, fuelPai
     fullMonth,
     // Horas que el trabajo lo ocupa por día y las de su mes (para avisar si un solo equipo no alcanza).
     fullMonthHours: fullMonth
-      ? { hoursPerDay: assignedHours > 0 ? Math.min(Math.max(assignedHours, hoursPerActiveDay), MAX_EQUIPMENT_HOURS_PER_DAY) : Math.min(nonNegative(defaultHoursPerActiveDay) > 0 ? nonNegative(defaultHoursPerActiveDay) : hoursPerActiveDay, MAX_EQUIPMENT_HOURS_PER_DAY), monthHours: billableHoursOf(line, defaultBillableHours) }
+      ? { hoursPerDay: assignedHours > 0 ? Math.min(Math.max(assignedHours, usableHours), MAX_EQUIPMENT_HOURS_PER_DAY) : Math.min(nonNegative(defaultHoursPerActiveDay) > 0 ? nonNegative(defaultHoursPerActiveDay) : usableHours, MAX_EQUIPMENT_HOURS_PER_DAY), monthHours: billableHoursOf(line, defaultBillableHours) }
       : null,
+    ...(working ? { working } : {}),
     fullFixedMonthly,
     unassignedFixedMonthly: allocation.shared ? fullFixedMonthly - fullFixedMonthly * share : 0,
     fixedMonthly: allocation.shared ? fullFixedMonthly * share : fullFixedMonthly,

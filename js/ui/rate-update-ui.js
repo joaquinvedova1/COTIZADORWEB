@@ -285,7 +285,7 @@ export function openRateUpdateDialog({ app, quote, summary, onSaved = null }) {
       ? h(
           'div',
           { class: 'stack' },
-          banner(`Cambiaste la cotización después de actualizar la tarifa. La tarifa vigente sigue calculada sobre la de ${formatPeriod(state.basePeriod)} (${formatMoney(state.baseRate)} /${unitShort}); hoy la cotización da ${formatMoney(state.liveRate)} /${unitShort}. Si ya cargaste los costos de ${formatPeriod(state.period)}, tomala como nueva base para no contar dos veces el aumento.`, 'warning'),
+          banner(`Los costos de esta cotización cambiaron después de la última actualización de tarifa. La tarifa vigente sigue calculada sobre la de ${formatPeriod(state.basePeriod)} (${formatMoney(state.baseRate)} /${unitShort}); hoy la cotización da ${formatMoney(state.liveRate)} /${unitShort}. Si ya cargaste los costos de ${formatPeriod(state.period)}, tomala como nueva base para no contar dos veces el aumento.`, 'warning'),
           rebaseBtn,
         )
       : null,

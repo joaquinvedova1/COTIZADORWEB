@@ -148,6 +148,6 @@ describe('P-22: por tiempo usado, más horas que las normales del mes sin horas 
 describe('se ven en su paso', () => {
   test('STEP_NOTICE_IDS los incluye', () => {
     const src = readFileSync(new URL('../../js/ui/views/quote-editor.js', import.meta.url), 'utf8');
-    assert.match(src, /const STEP_NOTICE_IDS = new Set\(\[[^\]]*'client_fuel_external_not_summed', 'overtime_hours_over_month'\]\);/);
+    assert.match(src, /const STEP_NOTICE_IDS = new Set\(\[[^\]]*'client_fuel_external_not_summed', 'overtime_hours_over_month'(, 'equipment_working_hours')?\]\);/);
   });
 });

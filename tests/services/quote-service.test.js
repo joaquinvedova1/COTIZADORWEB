@@ -225,6 +225,16 @@ describe('QuoteService.duplicateQuote / deleteQuote / saveQuote', () => {
     assert.equal((await repository.getQuotes()).length, 3);
   });
 
+  test('duplicateQuote conserva las horas que trabaja de verdad un equipo (0.25.3, §36.7)', async () => {
+    const { service, repository } = await setup();
+    const original = await repository.getQuote(DEMO_IDS.quoteHydroCrane);
+    const equipment = original.equipment.map((e, i) => (i === 0 ? { ...e, workingHoursPerDay: 2 } : e));
+    await repository.updateQuote(DEMO_IDS.quoteHydroCrane, { equipment });
+    const copy = await service.duplicateQuote(DEMO_IDS.quoteHydroCrane);
+    assert.equal(copy.equipment[0].workingHoursPerDay, 2);
+    assert.equal((await repository.getQuote(copy.id)).equipment[0].workingHoursPerDay, 2);
+  });
+
   test('duplicateQuote de un id inexistente devuelve null sin guardar nada', async () => {
     const { service, repository } = await setup();
     assert.equal(await service.duplicateQuote('no-existe'), null);

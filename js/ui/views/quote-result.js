@@ -81,7 +81,10 @@ import { logger } from '../../core/logger.js';
 import { FEATURES, SENSITIVITY_RANGES, DEFAULT_SCENARIOS, DEFAULT_MARGIN_LADDER } from '../../config.js';
 import { QUOTE_STEPS, QUOTE_STATUSES, PRICING_MODES, labelOf } from '../../domain/catalogs.js';
 import { illustrativeInfo } from '../../domain/quote-factory.js';
-import { computeQuote, monthlyFeeCap, billableQuantityAt, rateUpdateOf } from '../../engines/quote-engine.js';
+import { computeQuote, monthlyFeeCap, billableQuantityAt, rateUpdateOf, priceCheckAt } from '../../engines/quote-engine.js';
+import { staleRateCheck } from '../../engines/rate-update-engine.js';
+import { compareOffered, createOfferedRecord } from '../../domain/offered-price.js';
+import { billingUnitOf } from '../../domain/billing-units.js';
 import { requiredRatesAt, evaluateAt } from '../../engines/economics-engine.js';
 import { completenessTone } from '../../engines/completeness-engine.js';
 import { fieldHref, stepOfPath } from '../field-links.js';
@@ -145,6 +148,7 @@ import {
   deductedPct,
   marginLimitText,
   shownMarginPct,
+  clientConditions,
 } from '../result-text.js';
 
 /**
@@ -2094,8 +2098,9 @@ function draftBanner(v) {
  */
 function capacityBanner(v) {
   const notices = (v.r.completeness && v.r.completeness.notices) || [];
-  const idle = notices.find((n) => n && n.id === 'idle_capacity');
-  const over = notices.find((n) => n && n.id === 'over_capacity');
+  // 0.25.3 (A1, M1): los informativos (poco peso en el costo) quedan en su paso, no arriba del precio.
+  const idle = notices.find((n) => n && n.id === 'idle_capacity' && n.severity !== 'info');
+  const over = notices.find((n) => n && n.id === 'over_capacity' && n.severity !== 'info');
   const drift = notices.find((n) => n && n.id === 'month_hours_drift');
   if (!idle && !over && !drift) return null;
   if (drift) {
@@ -2166,6 +2171,9 @@ function renderSummary(v) {
         h('h2', { class: 'qr-summary-title', id: titleId }, 'Resultado'),
         sub ? h('p', { class: 'qr-summary-sub' }, sub) : null),
       h('div', { class: 'qr-summary-badges' }, illustrativeBadge(v))),
+    // 0.25.3 (auditoría final H1 y H2): el precio que va al cliente quedó viejo o es otro que el ofrecido.
+    staleRateBanner(v),
+    offeredBanner(v),
     draft,
     capacityBanner(v),
     // 0.24.0 (PLAN-2026-028, W-01): una sola cifra grande, el precio que se cobra; debajo, cuánto
@@ -4283,6 +4291,26 @@ function renderActions(v) {
     title: 'Sólo el precio en su unidad y qué incluye, sin tus costos ni tu ganancia. Para el archivo, elegí "Guardar como PDF".',
     attrs: { 'data-action': 'print-client' },
     onClick: async () => {
+      // 0.25.3 (auditoría final A3): un precio por debajo de tu costo de hoy se confirma antes.
+      const cur = currentRateOf(v);
+      let loss = null;
+      try {
+        const pc = cur.rate === null ? null : priceCheckAt(v.r, cur.rate);
+        loss = pc && pc.belowFloor ? pc : null;
+      } catch (error) {
+        logger.warn('No se pudo comparar el precio con el costo', { message: error && error.message });
+      }
+      if (loss) {
+        const ok = await confirmDialog({
+          title: '¿Generar el PDF igual?',
+          message: `Este precio está por debajo de tu costo: perdés ${lossText(v, loss.loss)}.`,
+          confirmLabel: 'Generar igual',
+          cancelLabel: 'Revisar el precio',
+          danger: true,
+          focusCancel: true,
+        });
+        if (!ok) return;
+      }
       // Revisión 0.21.0: con pendientes críticos o valores de ejemplo, se confirma antes de mandar el precio.
       const critical = v.r.completeness && v.r.completeness.critical > 0;
       const example = Boolean(v.ill && v.ill.any);
@@ -4296,16 +4324,20 @@ function renderActions(v) {
         if (!ok) return;
       }
       printClientSheet(v.clientSheet);
+      rememberOffered(v, cur.rate);
     },
   });
-  const print = button('Análisis interno (PDF)', {
+  // 0.25.3 (auditoría final A4): el nombre dice que no va al cliente; la hoja impresa también.
+  const print = button('PDF interno (no enviar)', {
     variant: 'secondary',
-    icon: 'print',
+    icon: 'lock',
     // 0.17.0 (menos texto): la explicación va en el title, no en un párrafo.
-    title: 'Con tus costos, tu ganancia y el margen: es para vos, no para el cliente. Para el archivo, elegí "Guardar como PDF".',
-    attrs: { 'data-action': 'print-internal' },
+    title: 'Con tus costos, tu ganancia y el margen: es para vos, nunca para el cliente. Cada hoja dice "USO INTERNO". Para el archivo, elegí "Guardar como PDF".',
+    attrs: { 'data-action': 'print-internal', 'aria-label': 'PDF interno, con costos y ganancia: no enviar al cliente' },
     onClick: () => {
-      if (typeof window !== 'undefined' && typeof window.print === 'function') window.print();
+      if (typeof window === 'undefined' || typeof window.print !== 'function') return;
+      if (typeof document !== 'undefined') document.body.classList.add('print-internal');
+      window.print();
     },
   });
   const own = example
@@ -4339,6 +4371,8 @@ function safeSection(title, build) {
 function printClientSheet(sheet) {
   if (typeof window === 'undefined' || typeof window.print !== 'function' || typeof document === 'undefined' || !sheet) return;
   const body = document.body;
+  // Nunca con el encabezado "USO INTERNO" de una impresión interna anterior que no terminó.
+  body.classList.remove('print-internal');
   const root = document.createElement('div');
   root.id = 'client-print-root';
   root.appendChild(sheet.cloneNode(true));
@@ -4400,14 +4434,115 @@ function renderCurrentRateNotice(v) {
     h('p', { class: 'qr-current-rate-note muted small' }, 'Es la que va en el PDF para el cliente. Los números de abajo son los de la tarifa original, con los costos cargados en la cotización.'));
 }
 
-/** Qué cubre el precio cobrando por mes: días × horas por día del servicio (o null). */
-function coverText(v) {
-  if (!v.r || !v.r.unitInfo || v.r.unitInfo.kind !== 'month') return null;
-  const a = v.r.activity || {};
-  const days = Number(a.activeDaysPerMonth);
-  const hours = Number(a.hoursPerActiveDay);
-  if (!(days > 0)) return null;
-  return `${formatNumber(days, { decimals: 2 })} días por mes${hours > 0 ? ` de ${formatNumber(hours, { decimals: 2 })} h` : ''}`;
+/** Unidad de cobro guardada de la cotización (la misma que guarda el registro del precio ofrecido). */
+function quoteUnitId(q) {
+  return q && typeof q.unit === 'string' && q.unit ? q.unit : billingUnitOf(q || {}).id;
+}
+
+/** "$ 1.000 por día · $ 22.000 por mes" de una pérdida del mes (o "en el trabajo"). */
+function lossText(v, monthlyLoss) {
+  return unitAmountText(v.r, v.q, monthlyLoss);
+}
+
+/**
+ * H1 (0.25.3): la tarifa vigente de "Actualizar tarifa" se calculó con los costos de ANTES (la foto
+ * de la primera actualización) y los costos de la cotización cambiaron. La vigente no se toca (es
+ * una decisión guardada); el aviso la compara con la sugerida y la mínima de hoy.
+ */
+function staleRateBanner(v) {
+  const cur = currentRateOf(v);
+  if (!cur.updated) return null;
+  const check = staleRateCheck(cur.ru, v.k);
+  if (!check) return null;
+  let pc = null;
+  try {
+    pc = priceCheckAt(v.r, check.rate);
+  } catch (error) {
+    logger.warn('No se pudo comparar la tarifa vigente', { message: error && error.message });
+  }
+  const losing = Boolean(pc && pc.belowFloor);
+  const unit = v.unitLabel;
+  const today = check.suggestedRate !== null ? `; con los de hoy la sugerida es ${formatMoney(check.suggestedRate)}` : '';
+  const loss = losing
+    ? ` Está por debajo de la tarifa mínima de hoy (${formatMoney(pc.floorListRate)} por ${unit}): perdés ${lossText(v, pc.loss)}.`
+    : '';
+  const action = v.onOpenRateUpdate
+    ? button('Actualizar tarifa', { variant: 'secondary', size: 'sm', icon: 'chart', attrs: { 'data-action': 'open-rate-update' }, onClick: () => v.onOpenRateUpdate() })
+    : null;
+  const node = alertLine(losing ? 'danger' : 'warning', 'Los costos de esta cotización cambiaron desde que actualizaste la tarifa.',
+    `La tarifa vigente (${formatMoney(check.rate)} por ${unit}) se calculó con los costos de antes${today}.${loss}`, action);
+  node.classList.add('qr-stale-rate');
+  return node;
+}
+
+/** Registro del precio ofrecido con el precio de hoy (la fecha la pone el servicio o, si no hay, este momento). */
+function offeredRecordNow(v, rate) {
+  const quotes = v.app && v.app.ctx && v.app.ctx.quotes;
+  if (quotes && typeof quotes.offeredRecord === 'function') return quotes.offeredRecord(v.q, rate);
+  return createOfferedRecord({ rate, unit: quoteUnitId(v.q), unitLabel: billingUnitOf(v.q).singular, currency: typeof v.q.currency === 'string' ? v.q.currency : null, at: new Date().toISOString() });
+}
+
+/**
+ * H2 (0.25.3): a esta cotización se le ofreció un precio (al pasarla a "Enviada" o con el PDF del
+ * cliente) y el de hoy es otro. Dos salidas: fijar el ofrecido como "Tu precio" o pasar a ofrecer el
+ * de hoy. Los cálculos se siguen haciendo con los costos de hoy.
+ */
+function offeredBanner(v) {
+  if (!v.q.offered) return null;
+  const cur = currentRateOf(v);
+  const cmp = compareOffered(v.q.offered, { rate: cur.rate, unit: quoteUnitId(v.q) });
+  if (!cmp || !cmp.differs) return null;
+  const o = cmp.offered;
+  const offeredUnit = o.unitLabel || v.unitLabel;
+  // Con la tarifa vigente desactualizada (aviso de arriba) "el precio de hoy" todavía no existe: no se
+  // ofrece pasar a ofrecerlo hasta que se actualice la tarifa.
+  const staleRate = Boolean(cur.updated && staleRateCheck(cur.ru, v.k));
+  let pc = null;
+  if (cmp.sameUnit) {
+    try {
+      pc = priceCheckAt(v.r, o.rate);
+    } catch (error) {
+      logger.warn('No se pudo comparar el precio ofrecido', { message: error && error.message });
+    }
+  }
+  const losing = Boolean(pc && pc.belowFloor);
+  let text;
+  if (cmp.todayRate === null) text = 'Hoy la cotización no tiene precio.';
+  else if (!cmp.sameUnit) text = `Hoy la cotización cobra por ${v.unitLabel}: ${formatMoney(cmp.todayRate)} por ${v.unitLabel}.`;
+  else if (staleRate) text = `Hoy la tarifa vigente es ${formatMoney(cmp.todayRate)}, calculada con los costos de antes. Actualizá la tarifa para ver el precio de hoy.`;
+  else text = `Con los costos de hoy el precio es ${formatMoney(cmp.todayRate)}.`;
+  if (losing) text += ` El precio ofrecido está por debajo de tu costo de hoy: perdés ${lossText(v, pc.loss)}.`;
+  const canChange = typeof v.onQuoteChange === 'function';
+  // Fijar el ofrecido sólo sirve si el precio sale de la cotización (no de "Actualizar tarifa").
+  const keep = canChange && cmp.sameUnit && !cur.updated
+    ? button('Mantener el precio ofrecido', {
+      variant: 'secondary',
+      size: 'sm',
+      attrs: { 'data-action': 'keep-offered', 'data-edit': 'offered' },
+      onClick: () => {
+        const path = v.q.pricingMode === 'known_rate' ? 'pricing.knownRate' : 'pricing.offeredRateOverride';
+        v.onQuoteChange(path, o.rate);
+        v.notify(`Tu precio quedó en ${formatMoney(o.rate)} por ${offeredUnit}, el que ofreciste.`, 'success');
+      },
+    })
+    : null;
+  const useToday = canChange && cmp.todayRate !== null && !staleRate
+    ? button('Usar el precio de hoy', {
+      variant: 'secondary',
+      size: 'sm',
+      attrs: { 'data-action': 'use-today-price', 'data-edit': 'offered' },
+      onClick: () => {
+        const record = offeredRecordNow(v, cmp.todayRate);
+        if (!record) return;
+        v.onQuoteChange('offered', record);
+        v.notify(`Desde ahora el precio ofrecido es ${formatMoney(cmp.todayRate)} por ${v.unitLabel}.`, 'success');
+      },
+    })
+    : null;
+  const action = keep || useToday ? h('div', { class: 'qr-offered-actions' }, keep, useToday) : null;
+  const node = alertLine(losing ? 'danger' : 'warning', `Le ofreciste ${formatMoney(o.rate)} por ${offeredUnit} el ${formatDate(o.at)}.`, text, action);
+  node.classList.add('qr-offered');
+  return node;
 }
 
 /** Presupuesto para el cliente (0.21.0, W-16): sólo se ve al imprimir con "PDF para el cliente". */
@@ -4427,7 +4562,8 @@ function renderClientSheet(v, app) {
     labor: list(q.labor) + list(q.contractedStaff) > 0,
     equipment: list(q.equipment) > 0,
     materials: !q.materialsNotApplicable && list(q.materials) + list(q.otherCosts) > 0,
-    travel: false,
+    // 0.25.3 (auditoría final A3): traslados y movilización que la cotización paga.
+    travel: hasTravelCost(v.r),
   };
   const marked = new Set(blocksOf(q.contract));
   const included = INCLUDE_BLOCKS.filter((b) => marked.has(b.id) || loaded[b.id]).map((b) => b.label);
@@ -4443,24 +4579,85 @@ function renderClientSheet(v, app) {
       row('Servicio', typeof q.name === 'string' && q.name.trim() ? q.name.trim() : 'Servicio'),
       row('Referencia', typeof q.code === 'string' && q.code.trim() ? q.code.trim() : null),
       row('Incluye', included.length ? included.join(', ') : null),
-      row('Cubre', coverText(v)),
       row('Valores de', cur.updated && cur.ru.period ? formatPeriodLong(cur.ru.period) : null)),
     h('div', { class: 'qr-client-price' },
       h('div', { class: 'qr-client-price-label' }, `Precio por ${v.unitLabel}`),
       h('div', { class: 'qr-client-price-value mono' }, cur.rate === null ? EMPTY : formatMoney(cur.rate)),
-      h('div', { class: 'qr-client-price-note' }, 'Precio sin IVA.')));
+      h('div', { class: 'qr-client-price-note' }, 'Precio sin IVA.')),
+    clientConditionsBlock(v));
+}
+
+/** "Incluye: … Viajes": hay traslados o movilización con costo en la cotización. */
+function hasTravelCost(r) {
+  const lines = r && r.model && Array.isArray(r.model.lines) ? r.model.lines : [];
+  const num = (x) => (isFiniteNumber(x) ? x : 0);
+  return lines.some((l) => l && (l.source === 'logistics' || l.source === 'mobilization')
+    && num(l.fixedMonthly) + num(l.variablePerActiveDay) + num(l.discretePerActivation) > 0.005);
+}
+
+/** Bloque "Condiciones" de la hoja del cliente (A3, 0.25.3): sólo datos que la cotización ya tiene. */
+function clientConditionsBlock(v) {
+  const items = clientConditions(v.q, v.r);
+  if (!items.length) return null;
+  return h('section', { class: 'qr-client-conditions', 'aria-label': 'Condiciones' },
+    h('h2', { class: 'qr-client-subtitle' }, 'Condiciones'),
+    h('ul', { class: 'qr-client-terms' }, ...items.map((it) => h('li', { 'data-term': it.id }, it.text))));
 }
 
 function printHeader(v, heading = 'Análisis económico de la cotización') {
   const { q } = v;
   const parts = [q.code, q.name].filter((x) => typeof x === 'string' && x.trim()).join(' — ');
   return h('div', { class: 'qr-print-head' },
+    // 0.25.3 (auditoría final A4): bien visible en la primera hoja; en las demás lo repiten el
+    // encabezado de la página (@page) y la marca de agua (.qr-internal-mark).
+    h('div', { class: 'qr-print-internal' }, INTERNAL_PRINT_LABEL),
+    h('div', { class: 'qr-internal-mark', 'aria-hidden': 'true' }, 'USO INTERNO'),
     h('div', { class: 'qr-print-brand' }, `RATEOS · ${heading}`),
     h('div', { class: 'qr-print-title' }, parts || 'Cotización'),
     h('div', { class: 'qr-print-meta' },
       q.client ? `Cliente: ${String(q.client)} · ` : '',
       `Fecha: ${formatDate(new Date())} · Montos sin IVA`,
       v.ill && v.ill.any ? (v.ill.quote ? ' · Valores ILUSTRATIVOS' : ' · Incluye valores ILUSTRATIVOS') : ''));
+}
+
+/** Leyenda de cada hoja del PDF interno (A4, 0.25.3). El encabezado @page de result.css repite el mismo texto. */
+export const INTERNAL_PRINT_LABEL = 'USO INTERNO · NO ENVIAR AL CLIENTE';
+
+/**
+ * Impresión interna (A4, 0.25.3): mientras se imprime cualquier cosa que no sea el PDF del cliente
+ * (botón, Ctrl+P o "Imprimir" desde otro paso), <body> lleva `print-internal` y cada hoja sale con
+ * el encabezado "USO INTERNO · NO ENVIAR AL CLIENTE".
+ */
+function markInternalPrint(v) {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || typeof document === 'undefined') return;
+  const before = () => {
+    if (!document.body.classList.contains('print-client')) document.body.classList.add('print-internal');
+  };
+  const after = () => document.body.classList.remove('print-internal');
+  window.addEventListener('beforeprint', before);
+  window.addEventListener('afterprint', after);
+  v.cleanups.push(() => {
+    window.removeEventListener('beforeprint', before);
+    window.removeEventListener('afterprint', after);
+    document.body.classList.remove('print-internal');
+  });
+}
+
+/**
+ * Después del PDF del cliente (H2, 0.25.3): queda registrado el precio que se le ofreció, salvo que
+ * ya estuviera (mismo precio y unidad: se conserva la fecha de la primera vez).
+ */
+function rememberOffered(v, rate) {
+  if (typeof v.onQuoteChange !== 'function' || !isFiniteNumber(rate) || rate <= 0) return;
+  const cmp = compareOffered(v.q.offered, { rate, unit: quoteUnitId(v.q) });
+  if (cmp && !cmp.differs) return;
+  const record = offeredRecordNow(v, rate);
+  if (!record) return;
+  try {
+    v.onQuoteChange('offered', record);
+  } catch (error) {
+    logger.warn('No se pudo guardar el precio ofrecido', { message: error && error.message });
+  }
 }
 
 const SECTION_KEYS = Object.freeze([
@@ -4473,7 +4670,7 @@ const SECTION_KEYS = Object.freeze([
  * Si no hay resultado lo calcula; si el cálculo falla, muestra el error y
  * devuelve null.
  */
-function createView(container, app, { quote, result, settings, onQuoteChange } = {}) {
+function createView(container, app, { quote, result, settings, onQuoteChange, onOpenRateUpdate = null } = {}) {
   const q = quote && typeof quote === 'object' ? quote : {};
   const conf = settings && typeof settings === 'object' ? settings : {};
   let r = result;
@@ -4535,6 +4732,8 @@ function createView(container, app, { quote, result, settings, onQuoteChange } =
     settings: conf,
     unitLabel: r.unitLabel || 'día',
     onQuoteChange,
+    onOpenRateUpdate: typeof onOpenRateUpdate === 'function' ? onOpenRateUpdate : null,
+    app,
     notify,
     cleanups,
     ids,
@@ -4583,8 +4782,8 @@ function cleanupOf(v) {
  * @param {{ quote: object, result: object, settings?: object, onQuoteChange?: Function }} params
  * @returns {Function} limpieza (cancela timers y listeners)
  */
-export function renderQuoteResult(container, app, { quote, result, settings, onQuoteChange } = {}) {
-  const v = createView(container, app, { quote, result, settings, onQuoteChange });
+export function renderQuoteResult(container, app, { quote, result, settings, onQuoteChange, onOpenRateUpdate } = {}) {
+  const v = createView(container, app, { quote, result, settings, onQuoteChange, onOpenRateUpdate });
   if (!v) return () => {};
   const remembered = openStateFor(v.q.id);
   let deepItems = [];
@@ -4615,6 +4814,7 @@ export function renderQuoteResult(container, app, { quote, result, settings, onQ
   });
   const actions = safeSection('Acciones', () => renderActions(v));
   printAllSections(v, () => deepItems);
+  markInternalPrint(v);
 
   const current = safeSection('Tarifa vigente', () => renderCurrentRateNotice(v));
   const clientSheet = safeSection('Presupuesto', () => renderClientSheet(v, app));
@@ -4656,6 +4856,7 @@ function analysisBase(v) {
 export function renderScenarioAnalysis(container, app, { quote, result, settings } = {}) {
   const v = createView(container, app, { quote, result, settings, onQuoteChange: null });
   if (!v) return () => {};
+  markInternalPrint(v);
   mount(container, h('div', { class: 'qr qr-analysis' },
     printHeader(v, 'Análisis de escenarios'),
     safeSection('Punto de partida', () => analysisBase(v)),

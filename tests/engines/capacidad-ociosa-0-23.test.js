@@ -37,10 +37,15 @@ test('el aviso no cambia el costo: mismo costo por día con 2 o 20 días', () =>
   near(a.model.labor.lines[0].variablePerActiveDay, b.model.labor.lines[0].variablePerActiveDay);
 });
 
-test('mes bien ocupado (20 días × 8 h de 176 h): sin aviso; exactamente la mitad tampoco', () => {
+test('mes bien ocupado (20 días × 8 h de 176 h): sin aviso; desde que queda sin cobrar más del 10 % del mes, avisa (0.25.3, A1)', () => {
   assert.equal(notice(perDay(20)), undefined);
-  assert.equal(notice(perDay(11)), undefined);
+  // 0.23.0: exactamente la mitad no avisaba. 0.25.3: 50 % sin cobrar sí (el umbral es 90 % cubierto).
+  assert.ok(notice(perDay(11)));
   assert.ok(notice(perDay(10.9)));
+  assert.equal(notice(perDay(10.9)).severity, 'warning');
+  // 19,8 días × 8 h = 158,4 h = 90 % de 176: no avisa; 19,7 días (89,5 %) sí.
+  assert.equal(notice(perDay(19.8)), undefined);
+  assert.ok(notice(perDay(19.7)));
 });
 
 test('con las horas que trabaja por mes iguales a las que se cobran, el aviso desaparece y el precio sube', () => {
@@ -58,10 +63,12 @@ test('más horas que las del mes del recurso: el puesto va en "Más horas que la
 
 test('equipo con más horas que las de su mes: dice de dónde sale cada número (0.25.2, COT-0027)', () => {
   const own = notice(perDay(25, { labor: [], equipment: [crane()] }), 'over_capacity');
-  assert.match(own.message, /«Hidrogrúa»: este trabajo lo usa 25 días × 8 h = 200 h por mes, pero lo que cuesta tenerlo en el mes se reparte en 176 h \(sus horas por mes para clientes\)\. Así el precio cobra de más: el 114 % de su costo del mes\./);
+  assert.match(own.message, /«Hidrogrúa»: este trabajo lo usa 25 días × 8 h = 200 h por mes, pero lo que cuesta tenerlo en el mes se reparte en 176 h \(sus horas por mes para clientes, cargadas en Recursos\)\. Así el precio cobra de más: el 114 % de su costo del mes \(\+\$\s136\.364 por mes\)\./);
+  // 0.25.3 (M1): ofrece "Sólo tiene este trabajo".
+  assert.match(own.message, /marcá "Sólo tiene este trabajo" en su tarjeta/);
   // Sin horas cargadas: se toman las normales de la cuadrilla y lo dice.
   const none = notice(perDay(25, { labor: [], equipment: [crane({ billableHoursPerMonth: null })] }), 'over_capacity');
-  assert.match(none.message, /no tiene cargadas sus horas por mes, así que se toman 176 h/);
+  assert.match(none.message, /no tiene cargadas sus horas por mes, así que se toman 176 h = 22 días de 8 h/);
   assert.equal(none.focus, 'equipment.0.billableHoursPerMonth');
   // Con mes completo cuesta su mes aunque trabaje más horas: sin aviso.
   assert.equal(notice(perDay(25, { labor: [], equipment: [crane({ fullMonth: true })] }), 'over_capacity'), undefined);
